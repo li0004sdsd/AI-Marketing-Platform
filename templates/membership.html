@@ -40,38 +40,248 @@
             {% endfor %}
         </ul>
         
-        {% if current_user.membership_tier == plan.name or (plan.name == '免费版' and current_user.membership_tier == 'free') %}
+        {% if plan.name == '免费版' and current_user.membership_tier == 'free' %}
         <button class="btn btn-secondary btn-block" disabled>当前套餐</button>
+        {% elif plan.name != '免费版' and current_user.membership_tier == plan.name and current_user.is_premium() %}
+        <button class="btn btn-secondary btn-block" disabled>当前套餐（有效至 {{ current_user.membership_expiry.strftime('%Y-%m-%d') }}）</button>
+        {% elif plan.price_monthly == 0 %}
+        <button class="btn btn-secondary btn-block" onclick="switchToFree()">切换到免费版</button>
         {% else %}
         <button class="btn {% if plan.name == '专业版' %}btn-primary{% else %}btn-secondary{% endif %} btn-block" 
-                onclick="subscribe('{{ plan.name }}')">
-            {% if plan.price_monthly == 0 %}切换到免费版{% else %}立即订阅{% endif %}
+                onclick="openPayModal('{{ plan.name }}')">
+            立即订阅
         </button>
         {% endif %}
     </div>
     {% endfor %}
 </div>
 
-<div class="card" style="max-width: 800px; margin: 40px auto 0;">
-    <h3 style="text-align: center; margin-bottom: 20px;">💡 常见问题</h3>
-    <div style="display: grid; gap: 16px;">
-        <div>
-            <h4 style="color: #2d3748; margin-bottom: 8px;">Q: 会员可以退款吗？</h4>
-            <p style="color: #718096; font-size: 14px;">A: 7天内如不满意可申请全额退款。</p>
+<div id="payModal" class="modal">
+    <div class="modal-content" style="max-width: 520px;">
+        <div class="modal-header">
+            <h2>💳 支付订单</h2>
+            <button class="close-modal" onclick="closePayModal()">×</button>
         </div>
-        <div>
-            <h4 style="color: #2d3748; margin-bottom: 8px;">Q: 会员到期后数据会保留吗？</h4>
-            <p style="color: #718096; font-size: 14px;">A: 会的，您的所有数据都会保留，只是部分高级功能无法使用。</p>
+        
+        <div id="payStep1">
+            <div class="pay-summary" id="paySummary"></div>
+            
+            <h4 style="margin: 20px 0 12px;">选择支付方式</h4>
+            <div class="pay-methods">
+                <div class="pay-method-option active" onclick="selectPayMethod('wechat')">
+                    <div class="pay-method-icon wechat-icon">
+                        <svg width="28" height="28" viewBox="0 0 24 24" fill="white"><path d="M8.691 2.188C3.891 2.188 0 5.476 0 9.53c0 2.212 1.17 4.203 3.002 5.55a.59.59 0 01.213.665l-.39 1.48c-.019.07-.048.141-.048.213 0 .163.13.295.29.295a.326.326 0 00.167-.054l1.903-1.114a.864.864 0 01.717-.098 10.16 10.16 0 002.837.403c.276 0 .543-.027.811-.05-.857-2.578.157-4.972 1.932-6.446 1.703-1.415 3.882-1.98 5.853-1.838-.576-3.583-4.196-6.348-8.596-6.348zM5.785 5.991c.642 0 1.162.529 1.162 1.18a1.17 1.17 0 01-1.162 1.178A1.17 1.17 0 014.623 7.17c0-.651.52-1.18 1.162-1.18zm5.813 0c.642 0 1.162.529 1.162 1.18a1.17 1.17 0 01-1.162 1.178 1.17 1.17 0 01-1.162-1.178c0-.651.52-1.18 1.162-1.18zm5.34 2.867c-1.797-.052-3.746.512-5.28 1.786-1.72 1.428-2.687 3.72-1.78 6.22.942 2.453 3.666 4.229 6.884 4.229.826 0 1.622-.12 2.361-.336a.722.722 0 01.598.082l1.584.926a.272.272 0 00.14.045c.134 0 .24-.111.24-.247 0-.06-.023-.12-.038-.177l-.327-1.233a.582.582 0 01-.023-.156.49.49 0 01.201-.398C23.024 18.48 24 16.82 24 14.98c0-3.21-2.931-5.837-7.062-6.122zM14.033 13.3c.535 0 .969.44.969.982a.976.976 0 01-.969.983.976.976 0 01-.969-.983c0-.542.434-.982.97-.982zm4.844 0c.535 0 .969.44.969.982a.976.976 0 01-.969.983.976.976 0 01-.969-.983c0-.542.434-.982.97-.982z"/></svg>
+                    </div>
+                    <div class="pay-method-info">
+                        <div class="pay-method-name">微信支付</div>
+                        <div class="pay-method-desc">扫码或确认支付</div>
+                    </div>
+                    <div class="pay-method-check">✓</div>
+                </div>
+                <div class="pay-method-option" onclick="selectPayMethod('alipay')">
+                    <div class="pay-method-icon alipay-icon">
+                        <svg width="28" height="28" viewBox="0 0 24 24" fill="white"><path d="M21.422 15.358c-3.32-1.326-6.092-3.015-6.092-3.015s1.439-2.663 1.853-4.478h-4.378V6.536h5.378V5.277h-5.378V2.4h-2.478s-.07.025-.07.088v2.789H5.277v1.259h5.378v1.329H6.536v1.259h8.668c-.31 1.157-.95 2.463-.95 2.463s-3.788-1.895-6.674-2.507C4.694 8.489 2.4 10.742 2.4 13.158c0 2.415 2.083 4.883 5.398 4.883 3.315 0 5.933-2.26 5.933-2.26s2.617 1.896 5.933 3.152c0 0 .584.242 1.158.058.575-.183.992-.749.992-.749s.452-.683.186-1.336c-.267-.652-.978-.488-.978-.488zM7.798 16.2c-2.496 0-3.788-1.617-3.788-3.15 0-1.534 1.393-3.254 4.038-2.71 2.645.545 4.837 2.253 4.837 2.253S10.294 16.2 7.798 16.2z"/></svg>
+                    </div>
+                    <div class="pay-method-info">
+                        <div class="pay-method-name">支付宝</div>
+                        <div class="pay-method-desc">扫码或确认支付</div>
+                    </div>
+                    <div class="pay-method-check">✓</div>
+                </div>
+            </div>
+            
+            <button class="btn btn-primary btn-block" style="margin-top: 20px;" onclick="createPaymentOrder()">
+                确认支付
+            </button>
         </div>
-        <div>
-            <h4 style="color: #2d3748; margin-bottom: 8px;">Q: 企业版支持定制吗？</h4>
-            <p style="color: #718096; font-size: 14px;">A: 支持，企业版提供定制模板、API接入等专属服务，请联系客服咨询。</p>
+        
+        <div id="payStep2" style="display: none;">
+            <div class="pay-qr-section">
+                <div class="pay-qr-header">
+                    <span id="payMethodIcon" style="font-size:24px;"></span>
+                    <span id="payMethodName" style="font-weight:600; margin-left:8px;"></span>
+                </div>
+                
+                <div class="pay-amount-display">
+                    <span style="font-size:14px; color:#718096;">支付金额</span>
+                    <div style="font-size:36px; font-weight:700; color:#1a202c;">¥<span id="payAmountDisplay"></span></div>
+                </div>
+                
+                <div class="pay-qr-code" id="qrCodeArea">
+                    <div class="qr-placeholder">
+                        <div style="font-size:48px; margin-bottom:8px;">📱</div>
+                        <p style="color:#718096;">请使用手机扫码支付</p>
+                        <p style="color:#a0aec0; font-size:12px;" id="orderNoDisplay"></p>
+                    </div>
+                </div>
+                
+                <div class="pay-status-area" id="payStatusArea">
+                    <div class="pay-waiting">
+                        <div class="loading" style="width:24px;height:24px;"></div>
+                        <span>等待支付中...</span>
+                    </div>
+                    <p style="text-align:center; color:#a0aec0; font-size:12px; margin-top:8px;">
+                        订单将在30分钟后过期
+                    </p>
+                </div>
+                
+                <div class="pay-simulate-area" style="margin-top:20px; padding:16px; background:#f7fafc; border-radius:8px;">
+                    <p style="font-size:13px; color:#718096; margin-bottom:12px; text-align:center;">
+                        🔧 演示模式：模拟支付结果
+                    </p>
+                    <div style="display:flex; gap:10px;">
+                        <button class="btn btn-success btn-sm" style="flex:1;" onclick="simulatePay('success')">
+                            ✅ 模拟支付成功
+                        </button>
+                        <button class="btn btn-danger btn-sm" style="flex:1;" onclick="simulatePay('fail')">
+                            ❌ 模拟支付失败
+                        </button>
+                    </div>
+                    <button class="btn btn-secondary btn-sm btn-block" style="margin-top:8px;" onclick="simulatePay('cancel')">
+                        取消订单
+                    </button>
+                </div>
+            </div>
+        </div>
+        
+        <div id="payStep3" style="display: none;">
+            <div class="pay-result">
+                <div id="payResultIcon" style="font-size:64px; margin-bottom:16px;"></div>
+                <h3 id="payResultTitle" style="margin-bottom:8px;"></h3>
+                <p id="payResultDesc" style="color:#718096; margin-bottom:24px;"></p>
+                <div id="payResultDetail" style="background:#f7fafc; padding:16px; border-radius:8px; margin-bottom:20px; text-align:left;"></div>
+                <button class="btn btn-primary btn-block" onclick="closePayModal(); location.reload();">
+                    完成
+                </button>
+            </div>
         </div>
     </div>
 </div>
 
+<div class="card" style="max-width: 800px; margin: 40px auto 0;">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+        <h3>📄 支付记录</h3>
+    </div>
+    <div id="ordersList">
+        {% if orders_json|length == 0 %}
+        <div class="empty-state">
+            <div class="icon">📄</div>
+            <p>暂无支付记录</p>
+        </div>
+        {% else %}
+        <table>
+            <thead>
+                <tr>
+                    <th>订单号</th>
+                    <th>套餐</th>
+                    <th>金额</th>
+                    <th>支付方式</th>
+                    <th>状态</th>
+                    <th>时间</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for order in orders_json %}
+                <tr>
+                    <td style="font-size:12px;">{{ order.order_no[-12:] }}</td>
+                    <td>{{ order.plan_name }}</td>
+                    <td>¥{{ order.amount }}</td>
+                    <td>{% if order.pay_method == 'wechat' %}微信{% else %}支付宝{% endif %}</td>
+                    <td>
+                        {% if order.status == 'pending' %}
+                        <span style="color:#d69e2e;">⏳ 待支付</span>
+                        {% elif order.status == 'paid' %}
+                        <span style="color:#38a169;">✅ 已支付</span>
+                        {% elif order.status == 'failed' %}
+                        <span style="color:#e53e3e;">❌ 失败</span>
+                        {% elif order.status == 'cancelled' %}
+                        <span style="color:#718096;">🚫 已取消</span>
+                        {% elif order.status == 'expired' %}
+                        <span style="color:#a0aec0;">⌛ 已过期</span>
+                        {% endif %}
+                    </td>
+                    <td style="font-size:12px;">{{ order.created_at }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% endif %}
+    </div>
+</div>
+
+<div class="card" style="max-width: 800px; margin: 40px auto 0;">
+    <h3 style="text-align: center; margin-bottom: 20px;">💡 常见问题</h3>
+    <div style="display: grid; gap: 16px;">
+        <div>
+            <h4 style="color: #2d3748; margin-bottom: 8px;">Q: 支持哪些支付方式？</h4>
+            <p style="color: #718096; font-size: 14px;">A: 目前支持微信支付和支付宝两种支付方式。</p>
+        </div>
+        <div>
+            <h4 style="color: #2d3748; margin-bottom: 8px;">Q: 支付后多久生效？</h4>
+            <p style="color: #718096; font-size: 14px;">A: 支付成功后会员权限立即生效，无需等待。</p>
+        </div>
+        <div>
+            <h4 style="color: #2d3748; margin-bottom: 8px;">Q: 支付失败怎么办？</h4>
+            <p style="color: #718096; font-size: 14px;">A: 支付失败不会扣除费用，您可以重新发起支付。如多次失败请联系客服。</p>
+        </div>
+        <div>
+            <h4 style="color: #2d3748; margin-bottom: 8px;">Q: 会员可以退款吗？</h4>
+            <p style="color: #718096; font-size: 14px;">A: 7天内如不满意可申请全额退款。</p>
+        </div>
+    </div>
+</div>
+
+<style>
+.pay-summary {
+    background: #f7fafc;
+    padding: 16px;
+    border-radius: 8px;
+    text-align: center;
+}
+.pay-summary .plan-name { font-size: 18px; font-weight: 600; color: #2d3748; }
+.pay-summary .plan-price { font-size: 28px; font-weight: 700; color: #667eea; margin: 8px 0; }
+.pay-summary .plan-period { font-size: 13px; color: #718096; }
+
+.pay-methods { display: flex; flex-direction: column; gap: 10px; }
+.pay-method-option {
+    display: flex; align-items: center; gap: 14px;
+    padding: 14px 16px; border: 2px solid #e2e8f0;
+    border-radius: 10px; cursor: pointer; transition: all 0.2s;
+}
+.pay-method-option:hover { border-color: #667eea; }
+.pay-method-option.active { border-color: #667eea; background: #f0f0ff; }
+.pay-method-icon { width: 44px; height: 44px; border-radius: 10px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.wechat-icon { background: #07c160; }
+.alipay-icon { background: #1677ff; }
+.pay-method-name { font-weight: 600; color: #2d3748; font-size: 15px; }
+.pay-method-desc { font-size: 12px; color: #a0aec0; }
+.pay-method-check { margin-left: auto; color: #667eea; font-weight: bold; display: none; }
+.pay-method-option.active .pay-method-check { display: block; }
+
+.pay-qr-section { text-align: center; }
+.pay-qr-header { display: flex; align-items: center; justify-content: center; margin-bottom: 16px; }
+.pay-amount-display { margin-bottom: 20px; }
+.pay-qr-code {
+    width: 200px; height: 200px; margin: 0 auto 20px;
+    background: white; border: 2px solid #e2e8f0; border-radius: 12px;
+    display: flex; align-items: center; justify-content: center;
+}
+.qr-placeholder { text-align: center; }
+.pay-waiting { display: flex; align-items: center; justify-content: center; gap: 10px; color: #718096; }
+.pay-result { text-align: center; padding: 20px 0; }
+
+.pay-status-area { min-height: 60px; }
+</style>
+
 <script>
 let currentPeriod = 'monthly';
+let currentPayMethod = 'wechat';
+let currentPlan = '';
+let currentOrderNo = '';
+let pollTimer = null;
+
+const ordersData = {{ orders_json|tojson }};
+const plansData = {{ plans_json|tojson }};
 
 function switchPeriod(period) {
     currentPeriod = period;
@@ -79,39 +289,178 @@ function switchPeriod(period) {
     event.target.classList.add('active');
     
     document.querySelectorAll('.price-value').forEach(el => {
-        if (period === 'monthly') {
-            el.textContent = el.dataset.monthly;
-        } else {
-            el.textContent = el.dataset.yearly;
-        }
+        el.textContent = period === 'monthly' ? el.dataset.monthly : el.dataset.yearly;
     });
-    
     document.querySelectorAll('.period-text').forEach(el => {
         el.textContent = period === 'monthly' ? '月' : '年';
     });
 }
 
-async function subscribe(planName) {
-    if (planName !== '免费版' && !confirm(`确定要订阅${planName}吗？`)) {
-        return;
-    }
+function selectPayMethod(method) {
+    currentPayMethod = method;
+    document.querySelectorAll('.pay-method-option').forEach(el => el.classList.remove('active'));
+    event.currentTarget.classList.add('active');
+}
+
+function openPayModal(planName) {
+    currentPlan = planName;
     
-    const response = await fetch('/api/membership/subscribe', {
+    const plans = plansData;
+    const plan = plans.find(p => p.name === planName);
+    if (!plan) return;
+    
+    const amount = currentPeriod === 'monthly' ? plan.price_monthly : plan.price_yearly;
+    const periodText = currentPeriod === 'monthly' ? '月' : '年';
+    
+    document.getElementById('paySummary').innerHTML = `
+        <div class="plan-name">${planName}</div>
+        <div class="plan-price">¥${amount}</div>
+        <div class="plan-period">/${periodText}</div>
+    `;
+    
+    document.getElementById('payStep1').style.display = 'block';
+    document.getElementById('payStep2').style.display = 'none';
+    document.getElementById('payStep3').style.display = 'none';
+    document.getElementById('payModal').classList.add('show');
+}
+
+function closePayModal() {
+    document.getElementById('payModal').classList.remove('show');
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+}
+
+async function createPaymentOrder() {
+    const response = await fetch('/api/payment/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-            plan: planName,
-            period: currentPeriod
+            plan: currentPlan,
+            period: currentPeriod,
+            pay_method: currentPayMethod
         })
     });
     
     const data = await response.json();
-    if (data.success) {
+    
+    if (!data.success) {
         alert(data.message);
-        location.reload();
-    } else {
-        alert(data.message);
+        return;
+    }
+    
+    currentOrderNo = data.order.order_no;
+    
+    const methodIcon = currentPayMethod === 'wechat' ? '💚' : '💙';
+    const methodName = currentPayMethod === 'wechat' ? '微信支付' : '支付宝';
+    
+    document.getElementById('payMethodIcon').textContent = methodIcon;
+    document.getElementById('payMethodName').textContent = methodName;
+    document.getElementById('payAmountDisplay').textContent = data.amount;
+    document.getElementById('orderNoDisplay').textContent = '订单号: ' + currentOrderNo;
+    
+    document.getElementById('payStep1').style.display = 'none';
+    document.getElementById('payStep2').style.display = 'block';
+    
+    startPolling();
+}
+
+function startPolling() {
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = setInterval(async () => {
+        try {
+            const response = await fetch('/api/payment/status/' + currentOrderNo);
+            const data = await response.json();
+            if (data.success && data.order.status === 'paid') {
+                clearInterval(pollTimer);
+                pollTimer = null;
+                showPayResult(true, data.order);
+            }
+        } catch (e) {}
+    }, 3000);
+}
+
+async function simulatePay(action) {
+    if (!currentOrderNo) return;
+    
+    if (action === 'cancel') {
+        if (!confirm('确定要取消此订单吗？')) return;
+    }
+    
+    const response = await fetch('/api/payment/simulate/' + currentOrderNo, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: action })
+    });
+    
+    const data = await response.json();
+    
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    
+    if (action === 'success' && data.success) {
+        const statusResp = await fetch('/api/payment/status/' + currentOrderNo);
+        const statusData = await statusResp.json();
+        showPayResult(true, statusData.order);
+    } else if (action === 'fail') {
+        showPayResult(false, null, '支付失败');
+    } else if (action === 'cancel') {
+        showPayResult(false, null, '订单已取消');
     }
 }
+
+function showPayResult(success, order, failReason) {
+    document.getElementById('payStep1').style.display = 'none';
+    document.getElementById('payStep2').style.display = 'none';
+    document.getElementById('payStep3').style.display = 'block';
+    
+    if (success) {
+        document.getElementById('payResultIcon').textContent = '🎉';
+        document.getElementById('payResultTitle').textContent = '支付成功！';
+        document.getElementById('payResultDesc').textContent = '会员权限已激活，立即享受所有会员功能';
+        document.getElementById('payResultDetail').innerHTML = `
+            <div style="display:grid; gap:8px; font-size:14px;">
+                <div style="display:flex; justify-content:space-between;">
+                    <span style="color:#718096;">套餐</span>
+                    <span style="font-weight:500;">${order.plan_name}</span>
+                </div>
+                <div style="display:flex; justify-content:space-between;">
+                    <span style="color:#718096;">金额</span>
+                    <span style="font-weight:500;">¥${order.amount}</span>
+                </div>
+                <div style="display:flex; justify-content:space-between;">
+                    <span style="color:#718096;">交易号</span>
+                    <span style="font-weight:500; font-size:12px;">${order.transaction_id || '-'}</span>
+                </div>
+                <div style="display:flex; justify-content:space-between;">
+                    <span style="color:#718096;">支付时间</span>
+                    <span style="font-weight:500;">${order.paid_at || '-'}</span>
+                </div>
+            </div>
+        `;
+    } else {
+        document.getElementById('payResultIcon').textContent = '😔';
+        document.getElementById('payResultTitle').textContent = '支付未完成';
+        document.getElementById('payResultDesc').textContent = failReason || '支付过程中出现问题';
+        document.getElementById('payResultDetail').innerHTML = `
+            <p style="text-align:center; color:#718096;">您可以重新选择套餐进行支付</p>
+        `;
+    }
+}
+
+async function switchToFree() {
+    if (!confirm('确定要切换到免费版吗？降级后将无法使用会员功能。')) return;
+    
+    const response = await fetch('/api/membership/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ plan: '免费版' })
+    });
+    
+    const data = await response.json();
+    alert(data.message);
+    if (data.success) location.reload();
+}
+
+document.getElementById('payModal').addEventListener('click', function(e) {
+    if (e.target === this) closePayModal();
+});
 </script>
 {% endblock %}

@@ -1,4 +1,5 @@
 import os
+import uuid
 from datetime import datetime, timedelta
 from dotenv import load_dotenv
 from flask import Flask, render_template, request, jsonify, redirect, url_for, flash
@@ -7,6 +8,7 @@ from flask_login import LoginManager, UserMixin, login_user, login_required, log
 from werkzeug.security import generate_password_hash, check_password_hash
 import requests
 import json
+import hashlib
 
 load_dotenv()
 
@@ -100,6 +102,45 @@ class MembershipPlan(db.Model):
     price_yearly = db.Column(db.Float, nullable=False)
     features = db.Column(db.Text)
     is_active = db.Column(db.Boolean, default=True)
+
+class PaymentOrder(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    order_no = db.Column(db.String(64), unique=True, nullable=False)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    plan_name = db.Column(db.String(50), nullable=False)
+    period = db.Column(db.String(20), nullable=False)
+    amount = db.Column(db.Float, nullable=False)
+    pay_method = db.Column(db.String(20), nullable=False)
+    status = db.Column(db.String(20), default='pending')
+    transaction_id = db.Column(db.String(128))
+    paid_at = db.Column(db.DateTime)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    expired_at = db.Column(db.DateTime)
+
+    @staticmethod
+    def generate_order_no():
+        now = datetime.utcnow()
+        return f"PAY{now.strftime('%Y%m%d%H%M%S')}{uuid.uuid4().hex[:8].upper()}"
+
+    def is_expired(self):
+        if self.expired_at and datetime.utcnow() > self.expired_at:
+            return True
+        return False
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'order_no': self.order_no,
+            'plan_name': self.plan_name,
+            'period': self.period,
+            'amount': self.amount,
+            'pay_method': self.pay_method,
+            'status': self.status,
+            'transaction_id': self.transaction_id,
+            'paid_at': self.paid_at.strftime('%Y-%m-%d %H:%M:%S') if self.paid_at else None,
+            'created_at': self.created_at.strftime('%Y-%m-%d %H:%M:%S'),
+            'expired': self.is_expired()
+        }
 
 @login_manager.user_loader
 def load_user(user_id):
@@ -455,30 +496,199 @@ def optimize_copy():
 @login_required
 def membership():
     plans = MembershipPlan.query.filter_by(is_active=True).all()
-    return render_template('membership.html', plans=plans)
+    plans_dict = [{'name': p.name, 'description': p.description,
+                   'price_monthly': p.price_monthly, 'price_yearly': p.price_yearly,
+                   'features': p.features} for p in plans]
+    orders = PaymentOrder.query.filter_by(user_id=current_user.id).order_by(PaymentOrder.created_at.desc()).limit(10).all()
+    orders_dict = [o.to_dict() for o in orders]
+    return render_template('membership.html', plans=plans, plans_json=plans_dict, orders_json=orders_dict)
+
+@app.route('/api/payment/create', methods=['POST'])
+@login_required
+def create_payment():
+    data = request.get_json()
+    plan_name = data.get('plan', '')
+    period = data.get('period', 'monthly')
+    pay_method = data.get('pay_method', 'wechat')
+
+    if pay_method not in ('wechat', 'alipay'):
+        return jsonify({'success': False, 'message': '不支持的支付方式'})
+
+    plan = MembershipPlan.query.filter_by(name=plan_name, is_active=True).first()
+    if not plan:
+        return jsonify({'success': False, 'message': '套餐不存在'})
+
+    if plan.price_monthly == 0:
+        return jsonify({'success': False, 'message': '免费版无需支付，请直接切换'})
+
+    if current_user.membership_tier == plan_name and current_user.is_premium():
+        return jsonify({'success': False, 'message': '您已订阅该套餐且仍在有效期内'})
+
+    pending = PaymentOrder.query.filter_by(
+        user_id=current_user.id, status='pending', plan_name=plan_name
+    ).first()
+    if pending and not pending.is_expired():
+        return jsonify({'success': False, 'message': '您有相同套餐的待支付订单，请先完成支付或取消'})
+
+    amount = plan.price_monthly if period == 'monthly' else plan.price_yearly
+
+    order = PaymentOrder(
+        order_no=PaymentOrder.generate_order_no(),
+        user_id=current_user.id,
+        plan_name=plan_name,
+        period=period,
+        amount=amount,
+        pay_method=pay_method,
+        status='pending',
+        expired_at=datetime.utcnow() + timedelta(minutes=30)
+    )
+    db.session.add(order)
+    db.session.commit()
+
+    qr_url = ''
+    if pay_method == 'wechat':
+        qr_url = f'wxp://f2f0vF5eQmI1kDjR{order.order_no}'
+    elif pay_method == 'alipay':
+        qr_url = f'https://qr.alipay.com/fkx{order.order_no}'
+
+    return jsonify({
+        'success': True,
+        'order': order.to_dict(),
+        'qr_url': qr_url,
+        'pay_method': pay_method,
+        'amount': amount
+    })
+
+@app.route('/api/payment/status/<order_no>', methods=['GET'])
+@login_required
+def get_payment_status(order_no):
+    order = PaymentOrder.query.filter_by(order_no=order_no, user_id=current_user.id).first()
+    if not order:
+        return jsonify({'success': False, 'message': '订单不存在'})
+
+    if order.is_expired() and order.status == 'pending':
+        order.status = 'expired'
+        db.session.commit()
+
+    return jsonify({'success': True, 'order': order.to_dict()})
+
+@app.route('/api/payment/simulate/<order_no>', methods=['POST'])
+@login_required
+def simulate_payment(order_no):
+    order = PaymentOrder.query.filter_by(order_no=order_no, user_id=current_user.id).first()
+    if not order:
+        return jsonify({'success': False, 'message': '订单不存在'})
+
+    if order.status != 'pending':
+        return jsonify({'success': False, 'message': f'订单状态为{order.status}，无法支付'})
+
+    if order.is_expired():
+        order.status = 'expired'
+        db.session.commit()
+        return jsonify({'success': False, 'message': '订单已过期，请重新创建'})
+
+    action = request.get_json().get('action', 'success')
+
+    if action == 'success':
+        tx_id = f"TX{order.pay_method.upper()}{uuid.uuid4().hex[:12].upper()}"
+        order.status = 'paid'
+        order.transaction_id = tx_id
+        order.paid_at = datetime.utcnow()
+        db.session.commit()
+
+        _activate_membership(order)
+        return jsonify({'success': True, 'message': '支付成功，会员已激活', 'transaction_id': tx_id})
+
+    elif action == 'fail':
+        order.status = 'failed'
+        db.session.commit()
+        return jsonify({'success': False, 'message': '支付失败，请重试'})
+
+    elif action == 'cancel':
+        order.status = 'cancelled'
+        db.session.commit()
+        return jsonify({'success': True, 'message': '订单已取消'})
+
+    return jsonify({'success': False, 'message': '无效操作'})
+
+@app.route('/api/payment/callback/wechat', methods=['POST'])
+def wechat_callback():
+    data = request.get_json()
+    order_no = data.get('out_trade_no')
+    result_code = data.get('result_code')
+
+    order = PaymentOrder.query.filter_by(order_no=order_no).first()
+    if not order:
+        return jsonify({'return_code': 'FAIL', 'return_msg': 'Order not found'})
+
+    if result_code == 'SUCCESS' and order.status == 'pending':
+        order.status = 'paid'
+        order.transaction_id = data.get('transaction_id', '')
+        order.paid_at = datetime.utcnow()
+        db.session.commit()
+        _activate_membership(order)
+
+    return jsonify({'return_code': 'SUCCESS', 'return_msg': 'OK'})
+
+@app.route('/api/payment/callback/alipay', methods=['POST'])
+def alipay_callback():
+    data = request.form.to_dict()
+    trade_status = data.get('trade_status')
+    out_trade_no = data.get('out_trade_no')
+
+    order = PaymentOrder.query.filter_by(order_no=out_trade_no).first()
+    if not order:
+        return 'fail'
+
+    if trade_status == 'TRADE_SUCCESS' and order.status == 'pending':
+        order.status = 'paid'
+        order.transaction_id = data.get('trade_no', '')
+        order.paid_at = datetime.utcnow()
+        db.session.commit()
+        _activate_membership(order)
+
+    return 'success'
+
+@app.route('/api/payment/orders', methods=['GET'])
+@login_required
+def get_payment_orders():
+    orders = PaymentOrder.query.filter_by(user_id=current_user.id).order_by(PaymentOrder.created_at.desc()).limit(20).all()
+    return jsonify({'success': True, 'orders': [o.to_dict() for o in orders]})
 
 @app.route('/api/membership/subscribe', methods=['POST'])
 @login_required
 def subscribe():
     data = request.get_json()
-    plan_name = data.get('plan', '专业版')
-    period = data.get('period', 'monthly')
-    
-    plan = MembershipPlan.query.filter_by(name=plan_name, is_active=True).first()
+    plan_name = data.get('plan', '')
+
+    if plan_name != '免费版':
+        return jsonify({'success': False, 'message': '付费套餐请通过支付流程订阅'})
+
+    plan = MembershipPlan.query.filter_by(name='免费版', is_active=True).first()
     if not plan:
         return jsonify({'success': False, 'message': '套餐不存在'})
-    
-    if plan_name == '免费版':
-        current_user.membership_tier = 'free'
-        current_user.membership_expiry = None
-    else:
-        days = 30 if period == 'monthly' else 365
-        current_user.membership_tier = plan_name
-        current_user.membership_expiry = datetime.utcnow() + timedelta(days=days)
-    
+
+    current_user.membership_tier = 'free'
+    current_user.membership_expiry = None
     db.session.commit()
-    
-    return jsonify({'success': True, 'message': f'成功订阅{plan_name}'})
+
+    return jsonify({'success': True, 'message': '已切换到免费版'})
+
+def _activate_membership(order):
+    user = User.query.get(order.user_id)
+    if not user:
+        return
+
+    days = 30 if order.period == 'monthly' else 365
+    new_expiry = datetime.utcnow() + timedelta(days=days)
+
+    if user.membership_tier == order.plan_name and user.membership_expiry and user.membership_expiry > datetime.utcnow():
+        user.membership_expiry = user.membership_expiry + timedelta(days=days)
+    else:
+        user.membership_tier = order.plan_name
+        user.membership_expiry = new_expiry
+
+    db.session.commit()
 
 @app.route('/admin')
 @login_required
