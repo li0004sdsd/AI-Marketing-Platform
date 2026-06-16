@@ -1,0 +1,17 @@
+services:
+  app:
+    build: .
+    ports:
+      - "5001:5001"
+    environment:
+      - SECRET_KEY=change-me-in-production
+      - DEEPSEEK_API_KEY=your-api-key-here
+      - ALLOW_TEST_IP=true
+    volumes:
+      - ./instance:/app/instance
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5001/login"]
+      interval: 30s
+      timeout: 10s
+      retries: 3

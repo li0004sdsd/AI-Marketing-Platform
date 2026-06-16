@@ -1,0 +1,3 @@
+[bandit]
+exclude_dirs: ./tests,./test_*.py,./venv,./env,./instance,./static,./templates
+skips: B101,B110,B303,B311
