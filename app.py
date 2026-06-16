@@ -1,6 +1,14 @@
 import os
 import uuid
+import hmac
+import base64
+import ipaddress
+import threading
+import logging
+import time
 from datetime import datetime, timedelta
+from collections import defaultdict, deque
+from functools import wraps
 from dotenv import load_dotenv
 from flask import Flask, render_template, request, jsonify, redirect, url_for, flash
 from flask_sqlalchemy import SQLAlchemy
@@ -11,6 +19,20 @@ import json
 import hashlib
 
 load_dotenv()
+
+_instance_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'instance')
+os.makedirs(_instance_dir, exist_ok=True)
+_log_path = os.path.join(_instance_dir, 'payment_callbacks.log')
+
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    handlers=[
+        logging.FileHandler(_log_path, encoding='utf-8'),
+        logging.StreamHandler()
+    ]
+)
+payment_logger = logging.getLogger('payment_callback')
 
 app = Flask(__name__)
 app.config['SECRET_KEY'] = os.getenv('SECRET_KEY', 'dev-secret-key')
@@ -24,6 +46,187 @@ login_manager.login_view = 'login'
 
 DEEPSEEK_API_KEY = os.getenv('DEEPSEEK_API_KEY')
 DEEPSEEK_API_URL = os.getenv('DEEPSEEK_API_URL', 'https://api.deepseek.com/v1/chat/completions')
+
+WECHAT_MCH_ID = os.getenv('WECHAT_MCH_ID', '')
+WECHAT_APP_ID = os.getenv('WECHAT_APP_ID', '')
+WECHAT_API_V3_KEY = os.getenv('WECHAT_API_V3_KEY', '')
+WECHAT_CALLBACK_IPS = [s.strip() for s in os.getenv('WECHAT_CALLBACK_IPS', '').split(',') if s.strip()]
+
+ALIPAY_APP_ID = os.getenv('ALIPAY_APP_ID', '')
+ALIPAY_PRIVATE_KEY = os.getenv('ALIPAY_PRIVATE_KEY', '')
+ALIPAY_PUBLIC_KEY = os.getenv('ALIPAY_PUBLIC_KEY', '')
+ALIPAY_CALLBACK_IPS = [s.strip() for s in os.getenv('ALIPAY_CALLBACK_IPS', '').split(',') if s.strip()]
+
+ALLOW_TEST_IP = os.getenv('ALLOW_TEST_IP', 'true').lower() == 'true'
+CALLBACK_RATE_LIMIT_PER_MINUTE = 30
+CALLBACK_RATE_WINDOW = 60
+
+_callback_rate_store = defaultdict(deque)
+_callback_rate_lock = threading.Lock()
+_processing_orders = set()
+_processing_lock = threading.Lock()
+
+
+def get_client_ip():
+    forwarded = request.headers.get('X-Forwarded-For')
+    if forwarded:
+        return forwarded.split(',')[0].strip()
+    return request.remote_addr or '127.0.0.1'
+
+
+def _is_ip_in_any_network(ip_str, networks):
+    if not networks:
+        return True
+    try:
+        ip = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    for net_str in networks:
+        try:
+            if '/' in net_str:
+                if ip in ipaddress.ip_network(net_str, strict=False):
+                    return True
+            elif ip == ipaddress.ip_address(net_str):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def is_allowed_wechat_ip(ip_str):
+    if ALLOW_TEST_IP and ip_str in ('127.0.0.1', 'localhost', '::1'):
+        return True
+    return _is_ip_in_any_network(ip_str, WECHAT_CALLBACK_IPS)
+
+
+def is_allowed_alipay_ip(ip_str):
+    if ALLOW_TEST_IP and ip_str in ('127.0.0.1', 'localhost', '::1'):
+        return True
+    return _is_ip_in_any_network(ip_str, ALIPAY_CALLBACK_IPS)
+
+
+def check_rate_limit(key):
+    now = time.time()
+    window_start = now - CALLBACK_RATE_WINDOW
+    with _callback_rate_lock:
+        dq = _callback_rate_store[key]
+        while dq and dq[0] < window_start:
+            dq.popleft()
+        if len(dq) >= CALLBACK_RATE_LIMIT_PER_MINUTE:
+            return False
+        dq.append(now)
+        _callback_rate_store[key] = dq
+        return True
+
+
+def acquire_order_lock(order_no):
+    with _processing_lock:
+        if order_no in _processing_orders:
+            return False
+        _processing_orders.add(order_no)
+        return True
+
+
+def release_order_lock(order_no):
+    with _processing_lock:
+        _processing_orders.discard(order_no)
+
+
+def verify_wechat_signature(data_json):
+    if not WECHAT_API_V3_KEY:
+        payment_logger.warning("微信支付API密钥未配置，跳过签名验证（仅限开发环境）")
+        return True
+
+    signature = data_json.get('sign', '')
+    if not signature:
+        payment_logger.error("微信回调缺少签名字段")
+        return False
+
+    params_to_sign = {}
+    for k, v in sorted(data_json.items()):
+        if k == 'sign' or v is None or v == '':
+            continue
+        params_to_sign[k] = str(v)
+
+    sign_str = '&'.join(f"{k}={v}" for k, v in params_to_sign.items())
+    sign_str += '&key=' + WECHAT_API_V3_KEY
+
+    computed_md5 = hashlib.md5(sign_str.encode('utf-8')).hexdigest().upper()
+    computed_hmac = ''
+    try:
+        import hmac as _hmac
+        computed_hmac = _hmac.new(
+            WECHAT_API_V3_KEY.encode('utf-8'),
+            sign_str.encode('utf-8'),
+            hashlib.sha256
+        ).hexdigest().upper()
+    except Exception:
+        pass
+
+    if signature.upper() != computed_md5 and signature.upper() != computed_hmac:
+        payment_logger.error(
+            f"微信签名校验失败! 收到: {signature} "
+            f"MD5: {computed_md5} HMAC: {computed_hmac}"
+        )
+        return False
+
+    return True
+
+
+def verify_alipay_signature(data_dict):
+    if not ALIPAY_PUBLIC_KEY or not ALIPAY_PRIVATE_KEY:
+        payment_logger.warning("支付宝密钥未配置，跳过签名验证（仅限开发环境）")
+        return True
+
+    sign = data_dict.pop('sign', None)
+    sign_type = data_dict.pop('sign_type', 'RSA2')
+    if not sign:
+        payment_logger.error("支付宝回调缺少签名字段")
+        return False
+
+    params_to_sign = {}
+    for k, v in sorted(data_dict.items()):
+        if v is None or v == '':
+            continue
+        params_to_sign[k] = str(v)
+    sign_str = '&'.join(f"{k}={v}" for k, v in params_to_sign.items())
+
+    try:
+        try:
+            from cryptography.hazmat.primitives import hashes, serialization
+            from cryptography.hazmat.primitives.asymmetric import padding
+            from cryptography.exceptions import InvalidSignature
+
+            pub_key_pem = ALIPAY_PUBLIC_KEY
+            if 'BEGIN' not in pub_key_pem:
+                pub_key_pem = (
+                    "-----BEGIN PUBLIC KEY-----\n" +
+                    "\n".join(pub_key_pem[i:i+64] for i in range(0, len(pub_key_pem), 64)) +
+                    "\n-----END PUBLIC KEY-----\n"
+                )
+            public_key = serialization.load_pem_public_key(pub_key_pem.encode('utf-8'))
+            hash_algo = hashes.SHA256() if sign_type == 'RSA2' else hashes.SHA1()
+            public_key.verify(
+                base64.b64decode(sign),
+                sign_str.encode('utf-8'),
+                padding.PKCS1v15(),
+                hash_algo
+            )
+            return True
+        except ImportError:
+            payment_logger.warning("缺少 cryptography 库，无法进行RSA签名校验（仅限开发环境）")
+            return True
+    except Exception as e:
+        payment_logger.error(f"支付宝签名校验异常: {e}")
+        return False
+
+
+def log_callback(method, ip, status, order_no=None, amount=None, detail=''):
+    payment_logger.info(
+        f"[{method}] IP={ip} STATUS={status} ORDER={order_no or '-'} "
+        f"AMOUNT={amount or '-'} DETAIL={detail}"
+    )
+
 
 class User(UserMixin, db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -106,6 +309,7 @@ class MembershipPlan(db.Model):
 class PaymentOrder(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     order_no = db.Column(db.String(64), unique=True, nullable=False)
+    callback_secret = db.Column(db.String(64))
     user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
     plan_name = db.Column(db.String(50), nullable=False)
     period = db.Column(db.String(20), nullable=False)
@@ -531,9 +735,11 @@ def create_payment():
         return jsonify({'success': False, 'message': '您有相同套餐的待支付订单，请先完成支付或取消'})
 
     amount = plan.price_monthly if period == 'monthly' else plan.price_yearly
+    callback_secret = uuid.uuid4().hex + uuid.uuid4().hex
 
     order = PaymentOrder(
         order_no=PaymentOrder.generate_order_no(),
+        callback_secret=callback_secret,
         user_id=current_user.id,
         plan_name=plan_name,
         period=period,
@@ -551,9 +757,12 @@ def create_payment():
     elif pay_method == 'alipay':
         qr_url = f'https://qr.alipay.com/fkx{order.order_no}'
 
+    order_dict = order.to_dict()
+    order_dict['callback_secret'] = callback_secret
+
     return jsonify({
         'success': True,
-        'order': order.to_dict(),
+        'order': order_dict,
         'qr_url': qr_url,
         'pay_method': pay_method,
         'amount': amount
@@ -613,41 +822,220 @@ def simulate_payment(order_no):
 
 @app.route('/api/payment/callback/wechat', methods=['POST'])
 def wechat_callback():
-    data = request.get_json()
-    order_no = data.get('out_trade_no')
-    result_code = data.get('result_code')
+    client_ip = get_client_ip()
+    raw_body = request.get_data(as_text=True)
+    request_id = str(uuid.uuid4())[:8]
+
+    if not check_rate_limit(f"wechat:{client_ip}"):
+        payment_logger.error(f"[WECHAT-{request_id}] IP={client_ip} 触发速率限制，拒绝回调")
+        return jsonify({'return_code': 'FAIL', 'return_msg': 'Too many requests'}), 429
+
+    if not is_allowed_wechat_ip(client_ip):
+        log_callback('WECHAT', client_ip, 'IP_REJECTED', detail=f"IP不在白名单")
+        return jsonify({'return_code': 'FAIL', 'return_msg': 'Unauthorized IP'}), 403
+
+    try:
+        data = request.get_json(silent=True) or {}
+    except Exception:
+        log_callback('WECHAT', client_ip, 'BAD_JSON')
+        return jsonify({'return_code': 'FAIL', 'return_msg': 'Invalid JSON'}), 400
+
+    order_no = data.get('out_trade_no', '')
+    transaction_id = data.get('transaction_id', '')
+    result_code = data.get('result_code', data.get('return_code', ''))
+    appid = data.get('appid', '')
+    mch_id = data.get('mch_id', '')
+    amount_str = data.get('total_fee', None)
+    try:
+        callback_amount = round(int(amount_str) / 100.0, 2) if amount_str is not None else None
+    except (ValueError, TypeError):
+        callback_amount = None
+
+    log_callback('WECHAT', client_ip, 'RECEIVED', order_no, callback_amount,
+                 f"tx={transaction_id} rc={result_code}")
+
+    if not verify_wechat_signature({**data}):
+        log_callback('WECHAT', client_ip, 'SIGN_INVALID', order_no, callback_amount)
+        return jsonify({'return_code': 'FAIL', 'return_msg': 'Invalid signature'}), 400
+
+    if WECHAT_APP_ID and appid and appid != WECHAT_APP_ID:
+        log_callback('WECHAT', client_ip, 'APPID_MISMATCH', order_no, callback_amount, f"got={appid}")
+        return jsonify({'return_code': 'FAIL', 'return_msg': 'Invalid appid'}), 400
+
+    if WECHAT_MCH_ID and mch_id and mch_id != WECHAT_MCH_ID:
+        log_callback('WECHAT', client_ip, 'MCHID_MISMATCH', order_no, callback_amount, f"got={mch_id}")
+        return jsonify({'return_code': 'FAIL', 'return_msg': 'Invalid mchid'}), 400
 
     order = PaymentOrder.query.filter_by(order_no=order_no).first()
     if not order:
-        return jsonify({'return_code': 'FAIL', 'return_msg': 'Order not found'})
+        log_callback('WECHAT', client_ip, 'ORDER_NOT_FOUND', order_no, callback_amount)
+        return jsonify({'return_code': 'FAIL', 'return_msg': 'Order not found'}), 404
 
-    if result_code == 'SUCCESS' and order.status == 'pending':
-        order.status = 'paid'
-        order.transaction_id = data.get('transaction_id', '')
-        order.paid_at = datetime.utcnow()
-        db.session.commit()
-        _activate_membership(order)
+    if not WECHAT_API_V3_KEY and order.callback_secret:
+        received_secret = data.get('callback_secret') or request.args.get('callback_secret')
+        if not received_secret or not hmac.compare_digest(received_secret, order.callback_secret):
+            log_callback('WECHAT', client_ip, 'CALLBACK_SECRET_INVALID', order_no, callback_amount,
+                         "演示环境未配置支付密钥，需要callback_secret才能激活")
+            return jsonify({'return_code': 'FAIL', 'return_msg': 'Missing or invalid callback_secret (demo mode requires secret)'}), 400
 
-    return jsonify({'return_code': 'SUCCESS', 'return_msg': 'OK'})
+    if order.pay_method != 'wechat':
+        log_callback('WECHAT', client_ip, 'METHOD_MISMATCH', order_no, callback_amount,
+                     f"order_method={order.pay_method}")
+        return jsonify({'return_code': 'SUCCESS', 'return_msg': 'Payment method mismatch'})
+
+    if callback_amount is not None:
+        expected = round(order.amount, 2)
+        if abs(callback_amount - expected) > 0.01:
+            log_callback('WECHAT', client_ip, 'AMOUNT_MISMATCH', order_no, callback_amount,
+                         f"expected={expected}")
+            return jsonify({'return_code': 'FAIL', 'return_msg': 'Amount mismatch'}), 400
+
+    if not acquire_order_lock(order_no):
+        log_callback('WECHAT', client_ip, 'LOCK_FAIL', order_no, callback_amount, "并发冲突，稍后重试")
+        return jsonify({'return_code': 'FAIL', 'return_msg': 'Processing, retry later'})
+
+    try:
+        order = db.session.merge(order)
+        db.session.refresh(order)
+
+        if order.status != 'pending':
+            log_callback('WECHAT', client_ip, 'ALREADY_PROCESSED', order_no, callback_amount,
+                         f"status={order.status}")
+            return jsonify({'return_code': 'SUCCESS', 'return_msg': 'OK'})
+
+        if result_code == 'SUCCESS':
+            order.status = 'paid'
+            order.transaction_id = transaction_id
+            order.paid_at = datetime.utcnow()
+            db.session.commit()
+            _activate_membership(order)
+            log_callback('WECHAT', client_ip, 'PAID_SUCCESS', order_no, callback_amount,
+                         f"tx={transaction_id}")
+            return jsonify({'return_code': 'SUCCESS', 'return_msg': 'OK'})
+        else:
+            order.status = 'failed'
+            db.session.commit()
+            log_callback('WECHAT', client_ip, 'PAID_FAILED', order_no, callback_amount,
+                         f"rc={result_code}")
+            return jsonify({'return_code': 'SUCCESS', 'return_msg': 'OK'})
+    except Exception as e:
+        payment_logger.exception(f"[WECHAT-{request_id}] 处理异常: {e}")
+        db.session.rollback()
+        return jsonify({'return_code': 'FAIL', 'return_msg': 'Internal error'}), 500
+    finally:
+        release_order_lock(order_no)
+
 
 @app.route('/api/payment/callback/alipay', methods=['POST'])
 def alipay_callback():
-    data = request.form.to_dict()
-    trade_status = data.get('trade_status')
-    out_trade_no = data.get('out_trade_no')
+    client_ip = get_client_ip()
+    request_id = str(uuid.uuid4())[:8]
 
-    order = PaymentOrder.query.filter_by(order_no=out_trade_no).first()
+    if not check_rate_limit(f"alipay:{client_ip}"):
+        payment_logger.error(f"[ALIPAY-{request_id}] IP={client_ip} 触发速率限制，拒绝回调")
+        return 'fail', 429
+
+    if not is_allowed_alipay_ip(client_ip):
+        log_callback('ALIPAY', client_ip, 'IP_REJECTED', detail="IP不在白名单")
+        return 'fail', 403
+
+    data = request.form.to_dict()
+    if not data:
+        try:
+            j = request.get_json(silent=True) or {}
+            data = dict(j)
+        except Exception:
+            pass
+
+    order_no = data.get('out_trade_no', '')
+    trade_no = data.get('trade_no', '')
+    trade_status = data.get('trade_status', '')
+    app_id = data.get('app_id', '')
+    total_amount = data.get('total_amount', None)
+    try:
+        callback_amount = round(float(total_amount), 2) if total_amount is not None else None
+    except (ValueError, TypeError):
+        callback_amount = None
+
+    log_callback('ALIPAY', client_ip, 'RECEIVED', order_no, callback_amount,
+                 f"tx={trade_no} status={trade_status}")
+
+    sign_ok = verify_alipay_signature(dict(data))
+    if not sign_ok:
+        log_callback('ALIPAY', client_ip, 'SIGN_INVALID', order_no, callback_amount)
+        return 'fail', 400
+
+    if ALIPAY_APP_ID and app_id and app_id != ALIPAY_APP_ID:
+        log_callback('ALIPAY', client_ip, 'APPID_MISMATCH', order_no, callback_amount, f"got={app_id}")
+        return 'fail', 400
+
+    order = PaymentOrder.query.filter_by(order_no=order_no).first()
     if not order:
+        log_callback('ALIPAY', client_ip, 'ORDER_NOT_FOUND', order_no, callback_amount)
+        return 'fail', 404
+
+    if not ALIPAY_PUBLIC_KEY and order.callback_secret:
+        received_secret = (data.get('callback_secret') or
+                          request.form.get('callback_secret') or
+                          request.args.get('callback_secret'))
+        if not received_secret or not hmac.compare_digest(received_secret, order.callback_secret):
+            log_callback('ALIPAY', client_ip, 'CALLBACK_SECRET_INVALID', order_no, callback_amount,
+                         "演示环境未配置支付密钥，需要callback_secret才能激活")
+            return 'fail', 400
+
+    if order.pay_method != 'alipay':
+        log_callback('ALIPAY', client_ip, 'METHOD_MISMATCH', order_no, callback_amount,
+                     f"order_method={order.pay_method}")
+        return 'success'
+
+    if callback_amount is not None:
+        expected = round(order.amount, 2)
+        if abs(callback_amount - expected) > 0.01:
+            log_callback('ALIPAY', client_ip, 'AMOUNT_MISMATCH', order_no, callback_amount,
+                         f"expected={expected}")
+            return 'fail', 400
+
+    if not acquire_order_lock(order_no):
+        log_callback('ALIPAY', client_ip, 'LOCK_FAIL', order_no, callback_amount, "并发冲突")
         return 'fail'
 
-    if trade_status == 'TRADE_SUCCESS' and order.status == 'pending':
-        order.status = 'paid'
-        order.transaction_id = data.get('trade_no', '')
-        order.paid_at = datetime.utcnow()
-        db.session.commit()
-        _activate_membership(order)
+    try:
+        order = db.session.merge(order)
+        db.session.refresh(order)
 
-    return 'success'
+        if order.status != 'pending':
+            log_callback('ALIPAY', client_ip, 'ALREADY_PROCESSED', order_no, callback_amount,
+                         f"status={order.status}")
+            return 'success'
+
+        success_statuses = ('TRADE_SUCCESS', 'TRADE_FINISHED')
+        if trade_status in success_statuses:
+            order.status = 'paid'
+            order.transaction_id = trade_no
+            order.paid_at = datetime.utcnow()
+            db.session.commit()
+            _activate_membership(order)
+            log_callback('ALIPAY', client_ip, 'PAID_SUCCESS', order_no, callback_amount,
+                         f"tx={trade_no}")
+            return 'success'
+        elif trade_status == 'TRADE_CLOSED':
+            order.status = 'cancelled'
+            db.session.commit()
+            log_callback('ALIPAY', client_ip, 'TRADE_CLOSED', order_no, callback_amount)
+            return 'success'
+        else:
+            order.status = 'failed'
+            db.session.commit()
+            log_callback('ALIPAY', client_ip, 'STATUS_UNKNOWN', order_no, callback_amount,
+                         f"status={trade_status}")
+            return 'success'
+    except Exception as e:
+        payment_logger.exception(f"[ALIPAY-{request_id}] 处理异常: {e}")
+        db.session.rollback()
+        return 'fail', 500
+    finally:
+        release_order_lock(order_no)
+
 
 @app.route('/api/payment/orders', methods=['GET'])
 @login_required

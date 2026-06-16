@@ -8,7 +8,7 @@ BASE_URL = 'http://127.0.0.1:5001'
 
 passed = 0
 failed = 0
-user_counter = 100
+user_counter = 300 + int(time.time()) % 1000
 
 def run_test(desc, func):
     global passed, failed
@@ -340,12 +340,17 @@ def test_18_wechat_callback():
     r = s.post(BASE_URL + '/api/payment/create', json={
         'plan': '专业版', 'period': 'monthly', 'pay_method': 'wechat'
     })
-    order_no = r.json()['order']['order_no']
+    j = r.json()
+    order_no = j['order']['order_no']
+    callback_secret = j['order']['callback_secret']
     
+    amount_fen = str(int(29.9 * 100))
     r = requests.post(BASE_URL + '/api/payment/callback/wechat', json={
         'out_trade_no': order_no,
+        'total_fee': amount_fen,
         'result_code': 'SUCCESS',
-        'transaction_id': 'WX_TEST_TX_123456'
+        'transaction_id': 'WX_TEST_TX_123456',
+        'callback_secret': callback_secret,
     })
     result = r.json()
     assert result.get('return_code') == 'SUCCESS'
@@ -364,12 +369,16 @@ def test_19_alipay_callback():
     r = s.post(BASE_URL + '/api/payment/create', json={
         'plan': '企业版', 'period': 'yearly', 'pay_method': 'alipay'
     })
-    order_no = r.json()['order']['order_no']
+    j = r.json()
+    order_no = j['order']['order_no']
+    callback_secret = j['order']['callback_secret']
     
     r = requests.post(BASE_URL + '/api/payment/callback/alipay', data={
         'out_trade_no': order_no,
+        'total_amount': '999.00',
         'trade_status': 'TRADE_SUCCESS',
-        'trade_no': 'ALI_TEST_TX_789012'
+        'trade_no': 'ALI_TEST_TX_789012',
+        'callback_secret': callback_secret,
     })
     assert r.text == 'success'
     print(f"   支付宝回调: success")
