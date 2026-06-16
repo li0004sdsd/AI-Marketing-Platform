@@ -1,0 +1,92 @@
+{% extends 'base.html' %}
+
+{% block title %}控制台 - AI营销文案平台{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1>👋 欢迎回来，{{ current_user.username }}</h1>
+    <p>让AI助力你的营销文案创作</p>
+</div>
+
+<div class="stats-grid">
+    <div class="stat-card">
+        <div class="stat-icon purple">✍️</div>
+        <div class="stat-info">
+            <h3>{{ user_copies_count }}</h3>
+            <p>文案总数</p>
+        </div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon blue">💬</div>
+        <div class="stat-info">
+            <h3>{{ chat_sessions_count }}</h3>
+            <p>对话次数</p>
+        </div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon green">📋</div>
+        <div class="stat-info">
+            <h3>{{ templates_count }}</h3>
+            <p>可用模板</p>
+        </div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon orange">👑</div>
+        <div class="stat-info">
+            <h3>{% if current_user.is_premium() %}会员{% else %}免费{% endif %}</h3>
+            <p>当前套餐</p>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <h2 style="margin-bottom: 20px;">🚀 快速开始</h2>
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px;">
+        <a href="{{ url_for('copywriting') }}" class="btn btn-primary" style="text-align: center; padding: 20px; flex-direction: column; gap: 8px;">
+            <span style="font-size: 32px;">✍️</span>
+            <span>生成文案</span>
+        </a>
+        <a href="{{ url_for('chat') }}" class="btn btn-secondary" style="text-align: center; padding: 20px; flex-direction: column; gap: 8px;">
+            <span style="font-size: 32px;">💬</span>
+            <span>AI聊天</span>
+        </a>
+        <a href="{{ url_for('templates') }}" class="btn btn-secondary" style="text-align: center; padding: 20px; flex-direction: column; gap: 8px;">
+            <span style="font-size: 32px;">📋</span>
+            <span>模板中心</span>
+        </a>
+        <a href="{{ url_for('optimize') }}" class="btn btn-secondary" style="text-align: center; padding: 20px; flex-direction: column; gap: 8px;">
+            <span style="font-size: 32px;">⚡</span>
+            <span>文案优化</span>
+        </a>
+    </div>
+</div>
+
+<div class="card">
+    <h2 style="margin-bottom: 20px;">📝 最近文案</h2>
+    {% if recent_copies %}
+        {% for copy in recent_copies %}
+        <div class="history-item">
+            <div class="history-item-content">
+                <h4>{{ copy.title }}</h4>
+                <div class="meta">{{ copy.copy_type }} · {{ copy.created_at.strftime('%Y-%m-%d %H:%M') }}</div>
+                <div class="preview">{{ copy.content[:100] }}...</div>
+            </div>
+            <div class="history-item-actions">
+                <button class="btn btn-sm btn-secondary" onclick="viewCopy('{{ copy.id }}')">查看</button>
+            </div>
+        </div>
+        {% endfor %}
+    {% else %}
+        <div class="empty-state">
+            <div class="icon">📝</div>
+            <p>还没有文案记录，开始创作你的第一篇文案吧！</p>
+        </div>
+    {% endif %}
+</div>
+
+<script>
+function viewCopy(id) {
+    window.location.href = '/history';
+}
+</script>
+{% endblock %}

@@ -1,0 +1,52 @@
+{% extends 'base.html' %}
+
+{% block title %}模板中心 - AI营销文案平台{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1>📋 模板中心</h1>
+    <p>丰富的营销文案模板，助你快速创作</p>
+</div>
+
+<div class="category-filter">
+    <span class="category-tag active" onclick="filterCategory('all')">全部模板</span>
+    {% for cat in categories %}
+    <span class="category-tag" onclick="filterCategory('{{ cat }}')">{{ cat }}</span>
+    {% endfor %}
+</div>
+
+<div class="templates-grid">
+    {% for template in templates %}
+    <div class="template-card {% if template.is_premium %}premium-badge{% endif %}" data-category="{{ template.category }}">
+        <span class="category">{{ template.category }}</span>
+        <h3>{{ template.name }}</h3>
+        <p>{{ template.description }}</p>
+        <div class="template-actions">
+            <button class="btn btn-primary btn-sm" onclick="useTemplate({{ template.id }})">使用模板</button>
+            {% if template.is_premium %}
+            <span style="color:#ffd700; font-size:12px; margin-left:auto; align-self:center;">👑 会员专享</span>
+            {% endif %}
+        </div>
+    </div>
+    {% endfor %}
+</div>
+
+<script>
+function filterCategory(category) {
+    document.querySelectorAll('.category-tag').forEach(tag => tag.classList.remove('active'));
+    event.target.classList.add('active');
+    
+    document.querySelectorAll('.template-card').forEach(card => {
+        if (category === 'all' || card.dataset.category === category) {
+            card.style.display = 'block';
+        } else {
+            card.style.display = 'none';
+        }
+    });
+}
+
+function useTemplate(id) {
+    window.location.href = '/copywriting?template=' + id;
+}
+</script>
+{% endblock %}

@@ -1,0 +1,117 @@
+{% extends 'base.html' %}
+
+{% block title %}会员订阅 - AI营销文案平台{% endblock %}
+
+{% block content %}
+<div class="page-header" style="text-align: center;">
+    <h1>👑 会员订阅</h1>
+    <p>解锁全部功能，让营销更高效</p>
+</div>
+
+<div class="period-toggle">
+    <button class="period-btn active" onclick="switchPeriod('monthly')">按月付费</button>
+    <button class="period-btn" onclick="switchPeriod('yearly')">按年付费 <span style="color:#48bb78;font-size:12px;">省20%</span></button>
+</div>
+
+<div class="membership-plans">
+    {% for plan in plans %}
+    <div class="membership-card {% if plan.name == '专业版' %}featured{% endif %}">
+        {% if plan.name == '专业版' %}
+        <div class="plan-badge">最受欢迎</div>
+        {% endif %}
+        
+        <div class="plan-name">{{ plan.name }}</div>
+        <div class="plan-desc">{{ plan.description }}</div>
+        
+        <div class="plan-price">
+            <span class="price">
+                {% if plan.price_monthly == 0 %}
+                    免费
+                {% else %}
+                    ¥<span class="price-value" data-monthly="{{ plan.price_monthly }}" data-yearly="{{ plan.price_yearly }}">{{ plan.price_monthly }}</span>
+                {% endif %}
+            </span>
+            <span class="period">/ <span class="period-text">月</span></span>
+        </div>
+        
+        <ul class="plan-features">
+            {% for feature in plan.features.split(',') %}
+            <li>{{ feature.strip() }}</li>
+            {% endfor %}
+        </ul>
+        
+        {% if current_user.membership_tier == plan.name or (plan.name == '免费版' and current_user.membership_tier == 'free') %}
+        <button class="btn btn-secondary btn-block" disabled>当前套餐</button>
+        {% else %}
+        <button class="btn {% if plan.name == '专业版' %}btn-primary{% else %}btn-secondary{% endif %} btn-block" 
+                onclick="subscribe('{{ plan.name }}')">
+            {% if plan.price_monthly == 0 %}切换到免费版{% else %}立即订阅{% endif %}
+        </button>
+        {% endif %}
+    </div>
+    {% endfor %}
+</div>
+
+<div class="card" style="max-width: 800px; margin: 40px auto 0;">
+    <h3 style="text-align: center; margin-bottom: 20px;">💡 常见问题</h3>
+    <div style="display: grid; gap: 16px;">
+        <div>
+            <h4 style="color: #2d3748; margin-bottom: 8px;">Q: 会员可以退款吗？</h4>
+            <p style="color: #718096; font-size: 14px;">A: 7天内如不满意可申请全额退款。</p>
+        </div>
+        <div>
+            <h4 style="color: #2d3748; margin-bottom: 8px;">Q: 会员到期后数据会保留吗？</h4>
+            <p style="color: #718096; font-size: 14px;">A: 会的，您的所有数据都会保留，只是部分高级功能无法使用。</p>
+        </div>
+        <div>
+            <h4 style="color: #2d3748; margin-bottom: 8px;">Q: 企业版支持定制吗？</h4>
+            <p style="color: #718096; font-size: 14px;">A: 支持，企业版提供定制模板、API接入等专属服务，请联系客服咨询。</p>
+        </div>
+    </div>
+</div>
+
+<script>
+let currentPeriod = 'monthly';
+
+function switchPeriod(period) {
+    currentPeriod = period;
+    document.querySelectorAll('.period-btn').forEach(btn => btn.classList.remove('active'));
+    event.target.classList.add('active');
+    
+    document.querySelectorAll('.price-value').forEach(el => {
+        if (period === 'monthly') {
+            el.textContent = el.dataset.monthly;
+        } else {
+            el.textContent = el.dataset.yearly;
+        }
+    });
+    
+    document.querySelectorAll('.period-text').forEach(el => {
+        el.textContent = period === 'monthly' ? '月' : '年';
+    });
+}
+
+async function subscribe(planName) {
+    if (planName !== '免费版' && !confirm(`确定要订阅${planName}吗？`)) {
+        return;
+    }
+    
+    const response = await fetch('/api/membership/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            plan: planName,
+            period: currentPeriod
+        })
+    });
+    
+    const data = await response.json();
+    if (data.success) {
+        alert(data.message);
+        location.reload();
+    } else {
+        alert(data.message);
+    }
+}
+</script>
+{% endblock %}

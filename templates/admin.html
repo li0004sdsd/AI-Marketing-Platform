@@ -1,0 +1,99 @@
+{% extends 'base.html' %}
+
+{% block title %}管理后台 - AI营销文案平台{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1>🎛️ 管理后台</h1>
+    <p>平台数据概览与管理</p>
+</div>
+
+<div class="admin-stats">
+    <div class="stat-card">
+        <div class="stat-icon purple">👥</div>
+        <div class="stat-info">
+            <h3>{{ total_users }}</h3>
+            <p>总用户数</p>
+        </div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon green">👑</div>
+        <div class="stat-info">
+            <h3>{{ premium_users }}</h3>
+            <p>会员用户</p>
+        </div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon blue">✍️</div>
+        <div class="stat-info">
+            <h3>{{ total_copies }}</h3>
+            <p>文案总数</p>
+        </div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon orange">📋</div>
+        <div class="stat-info">
+            <h3>{{ total_templates }}</h3>
+            <p>模板总数</p>
+        </div>
+    </div>
+</div>
+
+<div class="admin-section">
+    <h3>👤 最近注册用户</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>用户名</th>
+                <th>邮箱</th>
+                <th>会员等级</th>
+                <th>注册时间</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for user in recent_users %}
+            <tr>
+                <td>{{ user.id }}</td>
+                <td>{{ user.username }}</td>
+                <td>{{ user.email }}</td>
+                <td>
+                    {% if user.membership_tier == 'free' %}
+                    <span class="badge free" style="background:#e2e8f0;color:#4a5568;">免费</span>
+                    {% else %}
+                    <span class="badge premium">{{ user.membership_tier }}</span>
+                    {% endif %}
+                </td>
+                <td>{{ user.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<div class="admin-section">
+    <h3>📝 最近生成文案</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>标题</th>
+                <th>类型</th>
+                <th>用户</th>
+                <th>创建时间</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for copy in recent_copies %}
+            <tr>
+                <td>{{ copy.id }}</td>
+                <td>{{ copy.title }}</td>
+                <td>{{ copy.copy_type }}</td>
+                <td>{{ copy.user.username if copy.user else '未知' }}</td>
+                <td>{{ copy.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

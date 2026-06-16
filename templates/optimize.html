@@ -1,0 +1,135 @@
+{% extends 'base.html' %}
+
+{% block title %}文案优化 - AI营销文案平台{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1>⚡ 文案优化</h1>
+    <p>让AI帮你优化文案，提升营销效果</p>
+</div>
+
+<div class="optimize-container">
+    <div class="card">
+        <h3 style="margin-bottom: 16px;">原文案</h3>
+        
+        <div class="optimize-types">
+            <button class="optimize-type-btn active" onclick="selectOptType('general')">
+                <span class="icon">✨</span>
+                通用优化
+            </button>
+            <button class="optimize-type-btn" onclick="selectOptType('seo')">
+                <span class="icon">🔍</span>
+                SEO优化
+            </button>
+            <button class="optimize-type-btn" onclick="selectOptType('emotional')">
+                <span class="icon">❤️</span>
+                情感优化
+            </button>
+            <button class="optimize-type-btn" onclick="selectOptType('concise')">
+                <span class="icon">📝</span>
+                精简优化
+            </button>
+            <button class="optimize-type-btn" onclick="selectOptType('humorous')">
+                <span class="icon">😄</span>
+                幽默优化
+            </button>
+        </div>
+        
+        <div class="form-group">
+            <label>输入需要优化的文案</label>
+            <textarea id="originalContent" placeholder="粘贴或输入你想要优化的文案内容..." style="min-height: 250px;"></textarea>
+        </div>
+        
+        <button class="btn btn-primary btn-block" onclick="optimizeContent()" id="optimizeBtn">
+            开始优化
+        </button>
+    </div>
+    
+    <div class="card">
+        <h3 style="margin-bottom: 16px;">优化结果</h3>
+        <div class="result-content" id="optimizedResult" style="background: #f7fafc; padding: 20px; border-radius: 8px; min-height: 300px; white-space: pre-wrap; line-height: 1.8;">
+            <div style="color: #a0aec0; text-align: center; padding: 40px 0;">
+                <div style="font-size: 48px; margin-bottom: 16px;">⚡</div>
+                <p>输入文案内容，选择优化类型</p>
+            </div>
+        </div>
+        
+        <div class="result-actions" id="optimizeActions" style="display: none; margin-top: 16px;">
+            <button class="btn btn-secondary" onclick="copyResult()">📋 复制</button>
+            <button class="btn btn-secondary" onclick="optimizeContent()">🔄 重新优化</button>
+        </div>
+    </div>
+</div>
+
+<script>
+let currentOptType = 'general';
+let lastOptimizedContent = '';
+
+function selectOptType(type) {
+    const isPremium = '{{ current_user.is_premium() }}' === 'True';
+    
+    if (type !== 'general' && !isPremium) {
+        alert('高级优化类型需要会员权限，请先升级会员');
+        return;
+    }
+    
+    currentOptType = type;
+    document.querySelectorAll('.optimize-type-btn').forEach(btn => btn.classList.remove('active'));
+    event.target.classList.add('active');
+}
+
+async function optimizeContent() {
+    const content = document.getElementById('originalContent').value.trim();
+    if (!content) {
+        alert('请输入需要优化的文案内容');
+        return;
+    }
+    
+    const btn = document.getElementById('optimizeBtn');
+    btn.disabled = true;
+    btn.innerHTML = '<div class="loading"></div> 优化中...';
+    
+    document.getElementById('optimizedResult').innerHTML = '<div style="text-align:center;padding:40px;"><div class="loading" style="width:40px;height:40px;"></div><p style="margin-top:16px;color:#718096;">AI正在优化中...</p></div>';
+    
+    try {
+        const response = await fetch('/api/optimize', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                content: content,
+                type: currentOptType
+            })
+        });
+        
+        const data = await response.json();
+        
+        if (data.success) {
+            lastOptimizedContent = data.optimized_content;
+            document.getElementById('optimizedResult').textContent = data.optimized_content;
+            document.getElementById('optimizeActions').style.display = 'flex';
+        } else {
+            document.getElementById('optimizedResult').innerHTML = `<div style="color:#f56565;">${data.message}</div>`;
+        }
+    } catch (error) {
+        document.getElementById('optimizedResult').innerHTML = '<div style="color:#f56565;">优化失败，请稍后重试</div>';
+    }
+    
+    btn.disabled = false;
+    btn.textContent = '开始优化';
+}
+
+function copyResult() {
+    navigator.clipboard.writeText(lastOptimizedContent).then(() => {
+        alert('已复制到剪贴板');
+    });
+}
+
+window.onload = function() {
+    const savedContent = localStorage.getItem('optimizeContent');
+    if (savedContent) {
+        document.getElementById('originalContent').value = savedContent;
+        localStorage.removeItem('optimizeContent');
+    }
+};
+</script>
+{% endblock %}

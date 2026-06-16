@@ -1,0 +1,198 @@
+{% extends 'base.html' %}
+
+{% block title %}AI聊天 - AI营销文案平台{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1>💬 AI营销助手</h1>
+    <p>与AI对话，获取营销灵感和建议</p>
+</div>
+
+<div class="chat-container">
+    <div class="chat-sidebar">
+        <button class="btn btn-primary new-chat-btn" onclick="newChat()">
+            <span style="margin-right: 8px;">+</span> 新建对话
+        </button>
+        <div class="chat-sessions-list" id="sessionsList">
+            {% for session in sessions %}
+            <div class="chat-session-item" data-id="{{ session.id }}" onclick="loadSession({{ session.id }})">
+                <span>{{ session.title }}</span>
+                <span class="delete-session" onclick="event.stopPropagation(); deleteSession({{ session.id }})">🗑️</span>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+    
+    <div class="chat-main">
+        <div class="chat-header">
+            <h2 id="chatTitle">新对话</h2>
+        </div>
+        <div class="chat-messages" id="chatMessages">
+            <div class="message assistant">
+                <div class="message-avatar">🤖</div>
+                <div class="message-content">
+                    你好！我是你的AI营销助手，有什么可以帮你的吗？你可以问我关于营销文案、品牌推广、社交媒体运营等方面的问题。
+                </div>
+            </div>
+        </div>
+        <div class="chat-input-area">
+            <textarea id="messageInput" placeholder="输入你的问题..." onkeydown="handleKeyDown(event)"></textarea>
+            <button class="btn btn-primary send-btn" onclick="sendMessage()">📤</button>
+        </div>
+    </div>
+</div>
+
+<script>
+let currentSessionId = null;
+
+function newChat() {
+    currentSessionId = null;
+    document.getElementById('chatTitle').textContent = '新对话';
+    document.getElementById('chatMessages').innerHTML = `
+        <div class="message assistant">
+            <div class="message-avatar">🤖</div>
+            <div class="message-content">
+                你好！我是你的AI营销助手，有什么可以帮你的吗？你可以问我关于营销文案、品牌推广、社交媒体运营等方面的问题。
+            </div>
+        </div>
+    `;
+    document.querySelectorAll('.chat-session-item').forEach(item => item.classList.remove('active'));
+}
+
+async function loadSession(sessionId) {
+    currentSessionId = sessionId;
+    
+    document.querySelectorAll('.chat-session-item').forEach(item => {
+        item.classList.remove('active');
+        if (item.dataset.id == sessionId) {
+            item.classList.add('active');
+        }
+    });
+    
+    const response = await fetch(`/api/chat/sessions/${sessionId}/messages`);
+    const data = await response.json();
+    
+    if (data.success) {
+        document.getElementById('chatTitle').textContent = data.title;
+        const messagesDiv = document.getElementById('chatMessages');
+        messagesDiv.innerHTML = '';
+        
+        if (data.messages.length === 0) {
+            messagesDiv.innerHTML = `
+                <div class="message assistant">
+                    <div class="message-avatar">🤖</div>
+                    <div class="message-content">
+                        你好！我是你的AI营销助手，有什么可以帮你的吗？
+                    </div>
+                </div>
+            `;
+        } else {
+            data.messages.forEach(msg => {
+                addMessage(msg.role, msg.content);
+            });
+        }
+    }
+}
+
+async function deleteSession(sessionId) {
+    if (!confirm('确定要删除这个对话吗？')) return;
+    
+    const response = await fetch(`/api/chat/sessions/${sessionId}`, {
+        method: 'DELETE'
+    });
+    
+    if (response.ok) {
+        const item = document.querySelector(`.chat-session-item[data-id="${sessionId}"]`);
+        if (item) item.remove();
+        if (currentSessionId == sessionId) {
+            newChat();
+        }
+    }
+}
+
+function addMessage(role, content) {
+    const messagesDiv = document.getElementById('chatMessages');
+    const msgDiv = document.createElement('div');
+    msgDiv.className = `message ${role}`;
+    msgDiv.innerHTML = `
+        <div class="message-avatar">${role === 'user' ? '👤' : '🤖'}</div>
+        <div class="message-content"></div>
+    `;
+    msgDiv.querySelector('.message-content').textContent = content;
+    messagesDiv.appendChild(msgDiv);
+    messagesDiv.scrollTop = messagesDiv.scrollHeight;
+}
+
+function addLoadingMessage() {
+    const messagesDiv = document.getElementById('chatMessages');
+    const msgDiv = document.createElement('div');
+    msgDiv.className = 'message assistant';
+    msgDiv.id = 'loadingMessage';
+    msgDiv.innerHTML = `
+        <div class="message-avatar">🤖</div>
+        <div class="message-content"><div class="loading"></div></div>
+    `;
+    messagesDiv.appendChild(msgDiv);
+    messagesDiv.scrollTop = messagesDiv.scrollHeight;
+}
+
+function removeLoadingMessage() {
+    const loading = document.getElementById('loadingMessage');
+    if (loading) loading.remove();
+}
+
+async function sendMessage() {
+    const input = document.getElementById('messageInput');
+    const message = input.value.trim();
+    if (!message) return;
+    
+    input.value = '';
+    addMessage('user', message);
+    addLoadingMessage();
+    
+    try {
+        const response = await fetch('/api/chat/send', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                session_id: currentSessionId,
+                message: message
+            })
+        });
+        
+        const data = await response.json();
+        removeLoadingMessage();
+        
+        if (data.success) {
+            addMessage('assistant', data.response);
+            currentSessionId = data.session_id;
+            
+            if (document.querySelector(`.chat-session-item[data-id="${data.session_id}"]`) === null) {
+                const sessionsList = document.getElementById('sessionsList');
+                const newItem = document.createElement('div');
+                newItem.className = 'chat-session-item active';
+                newItem.dataset.id = data.session_id;
+                newItem.innerHTML = `
+                    <span>${message.substring(0, 20)}</span>
+                    <span class="delete-session" onclick="event.stopPropagation(); deleteSession(${data.session_id})">🗑️</span>
+                `;
+                newItem.onclick = () => loadSession(data.session_id);
+                sessionsList.insertBefore(newItem, sessionsList.firstChild);
+            }
+        } else {
+            addMessage('assistant', '抱歉，发生了错误，请稍后重试。');
+        }
+    } catch (error) {
+        removeLoadingMessage();
+        addMessage('assistant', '网络错误，请检查网络连接。');
+    }
+}
+
+function handleKeyDown(event) {
+    if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        sendMessage();
+    }
+}
+</script>
+{% endblock %}

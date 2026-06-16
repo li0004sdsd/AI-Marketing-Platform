@@ -1,0 +1,158 @@
+{% extends 'base.html' %}
+
+{% block title %}历史记录 - AI营销文案平台{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1>📁 历史记录</h1>
+    <p>查看和管理你的所有创作记录</p>
+</div>
+
+<div class="history-tabs">
+    <div class="history-tab active" onclick="switchTab('copies')">文案记录</div>
+    <div class="history-tab" onclick="switchTab('chat')">对话记录</div>
+    <div class="history-tab" onclick="switchTab('optimized')">优化记录</div>
+</div>
+
+<div id="copiesTab" class="tab-content">
+    {% if copies %}
+        {% for copy in copies %}
+        <div class="history-item">
+            <div class="history-item-content">
+                <h4>{{ copy.title }}</h4>
+                <div class="meta">{{ copy.copy_type }} · {{ copy.created_at.strftime('%Y-%m-%d %H:%M') }}</div>
+                <div class="preview">{{ copy.content[:150] }}...</div>
+            </div>
+            <div class="history-item-actions">
+                <button class="btn btn-sm btn-secondary" onclick="viewCopy('{{ copy.id }}')">查看</button>
+                <button class="btn btn-sm btn-danger" onclick="deleteCopy('{{ copy.id }}')">删除</button>
+            </div>
+        </div>
+        {% endfor %}
+    {% else %}
+        <div class="empty-state">
+            <div class="icon">📝</div>
+            <p>暂无文案记录</p>
+        </div>
+    {% endif %}
+</div>
+
+<div id="chatTab" class="tab-content" style="display: none;">
+    {% if chat_sessions %}
+        {% for session in chat_sessions %}
+        <div class="history-item">
+            <div class="history-item-content">
+                <h4>{{ session.title }}</h4>
+                <div class="meta">{{ session.messages|length }} 条消息 · {{ session.created_at.strftime('%Y-%m-%d %H:%M') }}</div>
+                <div class="preview">
+                    {% if session.messages %}
+                        {{ session.messages[-1].content[:150] }}...
+                    {% else %}
+                        暂无消息
+                    {% endif %}
+                </div>
+            </div>
+            <div class="history-item-actions">
+                <button class="btn btn-sm btn-secondary" onclick="goToChat('{{ session.id }}')">查看</button>
+            </div>
+        </div>
+        {% endfor %}
+    {% else %}
+        <div class="empty-state">
+            <div class="icon">💬</div>
+            <p>暂无对话记录</p>
+        </div>
+    {% endif %}
+</div>
+
+<div id="optimizedTab" class="tab-content" style="display: none;">
+    {% if optimized %}
+        {% for opt in optimized %}
+        <div class="history-item">
+            <div class="history-item-content">
+                <h4>文案优化 - {{ opt.optimization_type }}</h4>
+                <div class="meta">{{ opt.created_at.strftime('%Y-%m-%d %H:%M') }}</div>
+                <div class="preview">{{ opt.optimized_content[:150] }}...</div>
+            </div>
+            <div class="history-item-actions">
+                <button class="btn btn-sm btn-secondary" onclick="viewOptimized('{{ opt.id }}')">查看</button>
+            </div>
+        </div>
+        {% endfor %}
+    {% else %}
+        <div class="empty-state">
+            <div class="icon">⚡</div>
+            <p>暂无优化记录</p>
+        </div>
+    {% endif %}
+</div>
+
+<div id="viewModal" class="modal">
+    <div class="modal-content">
+        <div class="modal-header">
+            <h2 id="modalTitle">查看详情</h2>
+            <button class="close-modal" onclick="closeModal()">×</button>
+        </div>
+        <div id="modalBody" style="white-space: pre-wrap; line-height: 1.8; color: #4a5568;"></div>
+    </div>
+</div>
+
+<script>
+function switchTab(tab) {
+    document.querySelectorAll('.history-tab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.tab-content').forEach(c => c.style.display = 'none');
+    
+    event.target.classList.add('active');
+    document.getElementById(tab + 'Tab').style.display = 'block';
+}
+
+function viewCopy(id) {
+    const copies = {{ copies_json|tojson }};
+    const copy = copies.find(c => c.id == id);
+    if (copy) {
+        document.getElementById('modalTitle').textContent = copy.title;
+        document.getElementById('modalBody').textContent = copy.content;
+        document.getElementById('viewModal').classList.add('show');
+    }
+}
+
+function viewOptimized(id) {
+    const optimized = {{ optimized_json|tojson }};
+    const opt = optimized.find(o => o.id == id);
+    if (opt) {
+        document.getElementById('modalTitle').textContent = '文案优化详情';
+        document.getElementById('modalBody').innerHTML = 
+            '<strong>原文案：</strong>\n\n' + opt.original_content + '\n\n' +
+            '---\n\n' +
+            '<strong>优化后：</strong>\n\n' + opt.optimized_content;
+        document.getElementById('viewModal').classList.add('show');
+    }
+}
+
+function goToChat(id) {
+    window.location.href = '/chat#' + id;
+}
+
+async function deleteCopy(id) {
+    if (!confirm('确定要删除这条文案吗？')) return;
+    
+    const response = await fetch('/api/history/copy/' + id, {
+        method: 'DELETE'
+    });
+    
+    if (response.ok) {
+        location.reload();
+    }
+}
+
+function closeModal() {
+    document.getElementById('viewModal').classList.remove('show');
+}
+
+document.getElementById('viewModal').addEventListener('click', function(e) {
+    if (e.target === this) {
+        closeModal();
+    }
+});
+</script>
+{% endblock %}

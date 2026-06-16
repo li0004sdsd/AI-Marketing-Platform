@@ -1,0 +1,271 @@
+{% extends 'base.html' %}
+
+{% block title %}文案生成 - AI营销文案平台{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1>✍️ AI文案生成</h1>
+    <p>选择模板，快速生成专业营销文案</p>
+</div>
+
+<div class="copywriting-container">
+    <div class="copywriting-form">
+        <h3 style="margin-bottom: 20px;">选择模板</h3>
+        
+        <div class="category-filter">
+            <span class="category-tag active" onclick="filterCategory('all')">全部</span>
+            {% for cat in categories %}
+            <span class="category-tag" onclick="filterCategory('{{ cat }}')">{{ cat }}</span>
+            {% endfor %}
+        </div>
+        
+        <div class="templates-grid" id="templateSelect" style="grid-template-columns: 1fr; gap: 12px;">
+            {% for template in templates %}
+            <div class="template-card {% if template.is_premium %}premium-badge{% endif %}" 
+                 data-category="{{ template.category }}"
+                 onclick="selectTemplate({{ template.id }}, '{{ template.name }}', {{ template.is_premium }})"
+                 style="padding: 16px; cursor: pointer;">
+                <h3 style="font-size: 16px;">{{ template.name }}</h3>
+                <span class="category">{{ template.category }}</span>
+                <p style="font-size: 13px; margin-bottom: 0;">{{ template.description }}</p>
+            </div>
+            {% endfor %}
+        </div>
+        
+        <div id="templateForm" style="margin-top: 24px; display: none;">
+            <h3 style="margin-bottom: 16px;">填写信息</h3>
+            <div id="formFields"></div>
+            <button class="btn btn-primary btn-block" onclick="generateCopy()" id="generateBtn">
+                生成文案
+            </button>
+        </div>
+        
+        <div id="customForm" style="margin-top: 24px;">
+            <h3 style="margin-bottom: 16px;">或自定义需求</h3>
+            <div class="form-group">
+                <label>文案标题</label>
+                <input type="text" id="customTitle" placeholder="输入文案标题">
+            </div>
+            <div class="form-group">
+                <label>文案需求</label>
+                <textarea id="customPrompt" placeholder="描述你想要的文案内容、风格、目标受众等..." style="min-height: 150px;"></textarea>
+            </div>
+            <button class="btn btn-secondary btn-block" onclick="generateCustomCopy()">
+                自定义生成
+            </button>
+        </div>
+    </div>
+    
+    <div class="copywriting-result">
+        <h3 style="margin-bottom: 20px;">生成结果</h3>
+        <div class="result-content" id="resultContent">
+            <div style="color: #a0aec0; text-align: center; padding: 40px 0;">
+                <div style="font-size: 48px; margin-bottom: 16px;">📝</div>
+                <p>选择模板或输入需求，开始生成文案</p>
+            </div>
+        </div>
+        <div class="result-actions" id="resultActions" style="display: none;">
+            <button class="btn btn-secondary" onclick="copyResult()">📋 复制</button>
+            <button class="btn btn-secondary" onclick="regenerate()">🔄 重新生成</button>
+            <button class="btn btn-primary" onclick="goOptimize()">⚡ 去优化</button>
+        </div>
+    </div>
+</div>
+
+<script>
+let selectedTemplateId = null;
+let lastGeneratedContent = '';
+
+const templateFields = {
+    1: [
+        { key: 'product_name', label: '产品名称', type: 'text', placeholder: '输入产品名称' },
+        { key: 'features', label: '产品特点', type: 'textarea', placeholder: '描述产品的核心特点' },
+        { key: 'target_audience', label: '目标受众', type: 'text', placeholder: '描述目标用户群体' },
+        { key: 'style', label: '文案风格', type: 'select', options: ['专业正式', '轻松活泼', '文艺清新', '幽默风趣', '高端奢华'] }
+    ],
+    2: [
+        { key: 'topic', label: '文案主题', type: 'text', placeholder: '输入文案主题' },
+        { key: 'platform', label: '发布平台', type: 'select', options: ['微信', '微博', '抖音', '小红书', '知乎'] },
+        { key: 'goal', label: '营销目标', type: 'text', placeholder: '描述营销目的' },
+        { key: 'style', label: '文案风格', type: 'select', options: ['专业正式', '轻松活泼', '文艺清新', '幽默风趣'] }
+    ],
+    3: [
+        { key: 'subject', label: '邮件主题', type: 'text', placeholder: '输入邮件主题' },
+        { key: 'product', label: '产品/服务', type: 'text', placeholder: '介绍推广的产品或服务' },
+        { key: 'audience', label: '目标客户', type: 'text', placeholder: '目标客户群体' },
+        { key: 'cta', label: '呼吁行动', type: 'text', placeholder: '希望用户做什么' }
+    ],
+    4: [
+        { key: 'brand', label: '品牌名称', type: 'text', placeholder: '输入品牌名称' },
+        { key: 'mission', label: '品牌理念', type: 'textarea', placeholder: '描述品牌的核心理念' },
+        { key: 'history', label: '发展历程', type: 'textarea', placeholder: '简述品牌发展故事' },
+        { key: 'audience', label: '目标受众', type: 'text', placeholder: '目标用户群体' }
+    ],
+    5: [
+        { key: 'product', label: '产品名称', type: 'text', placeholder: '输入产品名称' },
+        { key: 'price', label: '产品价格', type: 'text', placeholder: '产品售价' },
+        { key: 'selling_points', label: '核心卖点', type: 'textarea', placeholder: '产品的核心卖点' },
+        { key: 'promotion', label: '优惠活动', type: 'text', placeholder: '直播间优惠活动' }
+    ],
+    6: [
+        { key: 'content', label: '产品/体验', type: 'text', placeholder: '介绍产品或体验' },
+        { key: 'audience', label: '适用人群', type: 'text', placeholder: '适合什么人使用' },
+        { key: 'highlights', label: '核心亮点', type: 'textarea', placeholder: '主要亮点和推荐理由' },
+        { key: 'rating', label: '推荐指数', type: 'select', options: ['⭐⭐⭐⭐⭐ 强烈推荐', '⭐⭐⭐⭐ 值得购买', '⭐⭐⭐ 一般推荐'] }
+    ]
+};
+
+function filterCategory(category) {
+    document.querySelectorAll('.category-tag').forEach(tag => tag.classList.remove('active'));
+    event.target.classList.add('active');
+    
+    document.querySelectorAll('#templateSelect .template-card').forEach(card => {
+        if (category === 'all' || card.dataset.category === category) {
+            card.style.display = 'block';
+        } else {
+            card.style.display = 'none';
+        }
+    });
+}
+
+function selectTemplate(id, name, isPremium) {
+    if (isPremium && !'{{ current_user.is_premium() }}'.includes('True')) {
+        alert('此模板需要会员权限，请先升级会员');
+        return;
+    }
+    
+    selectedTemplateId = id;
+    
+    document.querySelectorAll('#templateSelect .template-card').forEach(card => {
+        card.style.borderColor = card.dataset.id == id ? '#667eea' : 'transparent';
+    });
+    
+    const formDiv = document.getElementById('templateForm');
+    formDiv.style.display = 'block';
+    document.getElementById('customForm').style.display = 'none';
+    
+    const fields = templateFields[id] || [];
+    const fieldsHtml = fields.map(field => {
+        if (field.type === 'textarea') {
+            return `<div class="form-group">
+                <label>${field.label}</label>
+                <textarea data-key="${field.key}" placeholder="${field.placeholder}"></textarea>
+            </div>`;
+        } else if (field.type === 'select') {
+            return `<div class="form-group">
+                <label>${field.label}</label>
+                <select data-key="${field.key}">
+                    ${field.options.map(opt => `<option value="${opt}">${opt}</option>`).join('')}
+                </select>
+            </div>`;
+        } else {
+            return `<div class="form-group">
+                <label>${field.label}</label>
+                <input type="text" data-key="${field.key}" placeholder="${field.placeholder}">
+            </div>`;
+        }
+    }).join('');
+    
+    document.getElementById('formFields').innerHTML = fieldsHtml;
+}
+
+async function generateCopy() {
+    if (!selectedTemplateId) {
+        alert('请先选择一个模板');
+        return;
+    }
+    
+    const params = {};
+    document.querySelectorAll('#formFields [data-key]').forEach(el => {
+        params[el.dataset.key] = el.value;
+    });
+    
+    const btn = document.getElementById('generateBtn');
+    btn.disabled = true;
+    btn.innerHTML = '<div class="loading"></div> 生成中...';
+    
+    document.getElementById('resultContent').innerHTML = '<div style="text-align:center;padding:40px;"><div class="loading" style="width:40px;height:40px;"></div><p style="margin-top:16px;color:#718096;">AI正在创作中...</p></div>';
+    
+    try {
+        const response = await fetch('/api/copywriting/generate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                template_id: selectedTemplateId,
+                params: params
+            })
+        });
+        
+        const data = await response.json();
+        
+        if (data.success) {
+            lastGeneratedContent = data.content;
+            document.getElementById('resultContent').textContent = data.content;
+            document.getElementById('resultActions').style.display = 'flex';
+        } else {
+            document.getElementById('resultContent').innerHTML = `<div style="color:#f56565;">${data.message}</div>`;
+        }
+    } catch (error) {
+        document.getElementById('resultContent').innerHTML = '<div style="color:#f56565;">生成失败，请稍后重试</div>';
+    }
+    
+    btn.disabled = false;
+    btn.textContent = '生成文案';
+}
+
+async function generateCustomCopy() {
+    const title = document.getElementById('customTitle').value;
+    const prompt = document.getElementById('customPrompt').value;
+    
+    if (!prompt) {
+        alert('请输入文案需求');
+        return;
+    }
+    
+    document.getElementById('resultContent').innerHTML = '<div style="text-align:center;padding:40px;"><div class="loading" style="width:40px;height:40px;"></div><p style="margin-top:16px;color:#718096;">AI正在创作中...</p></div>';
+    
+    try {
+        const response = await fetch('/api/copywriting/generate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                template_id: null,
+                prompt: prompt,
+                title: title
+            })
+        });
+        
+        const data = await response.json();
+        
+        if (data.success) {
+            lastGeneratedContent = data.content;
+            document.getElementById('resultContent').textContent = data.content;
+            document.getElementById('resultActions').style.display = 'flex';
+        } else {
+            document.getElementById('resultContent').innerHTML = `<div style="color:#f56565;">${data.message}</div>`;
+        }
+    } catch (error) {
+        document.getElementById('resultContent').innerHTML = '<div style="color:#f56565;">生成失败，请稍后重试</div>';
+    }
+}
+
+function copyResult() {
+    navigator.clipboard.writeText(lastGeneratedContent).then(() => {
+        alert('已复制到剪贴板');
+    });
+}
+
+function regenerate() {
+    if (selectedTemplateId) {
+        generateCopy();
+    } else {
+        generateCustomCopy();
+    }
+}
+
+function goOptimize() {
+    localStorage.setItem('optimizeContent', lastGeneratedContent);
+    window.location.href = '/optimize';
+}
+</script>
+{% endblock %}

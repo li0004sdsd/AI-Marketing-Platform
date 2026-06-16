@@ -1,0 +1,91 @@
+{% extends 'base.html' %}
+
+{% block title %}用户管理 - AI营销文案平台{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1>👥 用户管理</h1>
+    <p>管理平台用户和会员权限</p>
+</div>
+
+<div class="card">
+    <h3 style="margin-bottom: 20px;">用户列表</h3>
+    
+    <table>
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>用户名</th>
+                <th>邮箱</th>
+                <th>会员等级</th>
+                <th>管理员</th>
+                <th>注册时间</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for user in users %}
+            <tr>
+                <td>{{ user.id }}</td>
+                <td>{{ user.username }}</td>
+                <td>{{ user.email }}</td>
+                <td>
+                    <select onchange="updateMembership({{ user.id }}, this.value)" style="padding:4px 8px; border-radius:4px; border:1px solid #e2e8f0;">
+                        <option value="free" {% if user.membership_tier == 'free' %}selected{% endif %}>免费</option>
+                        <option value="专业版" {% if user.membership_tier == '专业版' %}selected{% endif %}>专业版</option>
+                        <option value="企业版" {% if user.membership_tier == '企业版' %}selected{% endif %}>企业版</option>
+                    </select>
+                </td>
+                <td>
+                    <label style="display: flex; align-items: center; gap: 6px;">
+                        <input type="checkbox" {% if user.is_admin %}checked{% endif %} 
+                               onchange="updateAdmin({{ user.id }}, this.checked)"
+                               {% if user.id == current_user.id %}disabled{% endif %}>
+                    </label>
+                </td>
+                <td>{{ user.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+                <td>
+                    <button class="btn btn-sm btn-secondary" onclick="editUser({{ user.id }})">编辑</button>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<script>
+async function updateMembership(userId, tier) {
+    const response = await fetch(`/api/admin/user/${userId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ membership_tier: tier })
+    });
+    
+    const result = await response.json();
+    if (result.success) {
+        alert('会员等级已更新');
+    } else {
+        alert('更新失败');
+    }
+}
+
+async function updateAdmin(userId, isAdmin) {
+    const response = await fetch(`/api/admin/user/${userId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_admin: isAdmin })
+    });
+    
+    const result = await response.json();
+    if (result.success) {
+        alert('权限已更新');
+    } else {
+        alert('更新失败');
+    }
+}
+
+function editUser(userId) {
+    alert('编辑功能开发中...');
+}
+</script>
+{% endblock %}

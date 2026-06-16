@@ -1,0 +1,172 @@
+{% extends 'base.html' %}
+
+{% block title %}模板管理 - AI营销文案平台{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1>📝 模板管理</h1>
+    <p>管理平台的文案模板</p>
+</div>
+
+<div class="card">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
+        <h3>模板列表</h3>
+        <button class="btn btn-primary" onclick="showCreateModal()">+ 新增模板</button>
+    </div>
+    
+    <table>
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>模板名称</th>
+                <th>分类</th>
+                <th>会员专属</th>
+                <th>状态</th>
+                <th>创建时间</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for template in templates %}
+            <tr id="tpl-row-{{ template.id }}"
+                data-name="{{ template.name }}"
+                data-desc="{{ template.description or '' }}"
+                data-category="{{ template.category }}"
+                data-prompt="{{ template.prompt_template }}"
+                data-premium="{{ 'true' if template.is_premium else 'false' }}">
+                <td>{{ template.id }}</td>
+                <td>{{ template.name }}</td>
+                <td>{{ template.category }}</td>
+                <td>
+                    {% if template.is_premium %}
+                    <span style="color:#ffd700;">👑 是</span>
+                    {% else %}
+                    否
+                    {% endif %}
+                </td>
+                <td>
+                    {% if template.is_active %}
+                    <span style="color:#48bb78;">● 启用</span>
+                    {% else %}
+                    <span style="color:#f56565;">● 禁用</span>
+                    {% endif %}
+                </td>
+                <td>{{ template.created_at.strftime('%Y-%m-%d') }}</td>
+                <td>
+                    <button class="btn btn-sm btn-secondary" onclick="editTemplate({{ template.id }})">编辑</button>
+                    {% if template.is_active %}
+                    <button class="btn btn-sm btn-danger" onclick="deleteTemplate({{ template.id }})">删除</button>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<div id="templateModal" class="modal">
+    <div class="modal-content">
+        <div class="modal-header">
+            <h2 id="modalTitle">新增模板</h2>
+            <button class="close-modal" onclick="closeModal()">×</button>
+        </div>
+        
+        <form id="templateForm">
+            <div class="form-group">
+                <label>模板名称</label>
+                <input type="text" id="tplName" required>
+            </div>
+            <div class="form-group">
+                <label>模板描述</label>
+                <textarea id="tplDesc" rows="2"></textarea>
+            </div>
+            <div class="form-group">
+                <label>分类</label>
+                <input type="text" id="tplCategory" required>
+            </div>
+            <div class="form-group">
+                <label>Prompt模板</label>
+                <textarea id="tplPrompt" rows="6" placeholder="使用 {变量名} 作为占位符" required></textarea>
+            </div>
+            <div class="form-group">
+                <label style="display: flex; align-items: center; gap: 8px;">
+                    <input type="checkbox" id="tplPremium"> 会员专属模板
+                </label>
+            </div>
+            
+            <button type="submit" class="btn btn-primary btn-block">保存</button>
+        </form>
+    </div>
+</div>
+
+<script>
+let editingId = null;
+
+function showCreateModal() {
+    editingId = null;
+    document.getElementById('modalTitle').textContent = '新增模板';
+    document.getElementById('templateForm').reset();
+    document.getElementById('templateModal').classList.add('show');
+}
+
+function editTemplate(id) {
+    const row = document.getElementById('tpl-row-' + id);
+    if (row) {
+        editingId = id;
+        document.getElementById('modalTitle').textContent = '编辑模板';
+        document.getElementById('tplName').value = row.dataset.name;
+        document.getElementById('tplDesc').value = row.dataset.desc;
+        document.getElementById('tplCategory').value = row.dataset.category;
+        document.getElementById('tplPrompt').value = row.dataset.prompt;
+        document.getElementById('tplPremium').checked = row.dataset.premium === 'true';
+        document.getElementById('templateModal').classList.add('show');
+    }
+}
+
+function closeModal() {
+    document.getElementById('templateModal').classList.remove('show');
+}
+
+async function deleteTemplate(id) {
+    if (!confirm('确定要删除这个模板吗？')) return;
+    
+    const response = await fetch('/admin/templates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'delete', id: id })
+    });
+    
+    if (response.ok) {
+        location.reload();
+    }
+}
+
+document.getElementById('templateForm').addEventListener('submit', async function(e) {
+    e.preventDefault();
+    
+    const data = {
+        action: 'create',
+        name: document.getElementById('tplName').value,
+        description: document.getElementById('tplDesc').value,
+        category: document.getElementById('tplCategory').value,
+        prompt_template: document.getElementById('tplPrompt').value,
+        is_premium: document.getElementById('tplPremium').checked
+    };
+    
+    const response = await fetch('/admin/templates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+    });
+    
+    const result = await response.json();
+    if (result.success) {
+        location.reload();
+    }
+});
+
+document.getElementById('templateModal').addEventListener('click', function(e) {
+    if (e.target === this) closeModal();
+});
+</script>
+{% endblock %}

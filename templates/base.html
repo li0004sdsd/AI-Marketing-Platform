@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}AI营销文案平台{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    {% if current_user.is_authenticated %}
+    <nav class="sidebar">
+        <div class="logo">
+            <h2>✨ AI营销助手</h2>
+            <p class="user-info">
+                {{ current_user.username }}
+                {% if current_user.is_premium() %}
+                <span class="badge premium">会员</span>
+                {% else %}
+                <span class="badge free">免费</span>
+                {% endif %}
+            </p>
+        </div>
+        <ul class="nav-menu">
+            <li><a href="{{ url_for('dashboard') }}" class="{% if request.endpoint == 'dashboard' %}active{% endif %}">
+                <span class="icon">📊</span> 控制台
+            </a></li>
+            <li><a href="{{ url_for('chat') }}" class="{% if request.endpoint == 'chat' %}active{% endif %}">
+                <span class="icon">💬</span> AI聊天
+            </a></li>
+            <li><a href="{{ url_for('copywriting') }}" class="{% if request.endpoint == 'copywriting' %}active{% endif %}">
+                <span class="icon">✍️</span> 文案生成
+            </a></li>
+            <li><a href="{{ url_for('templates') }}" class="{% if request.endpoint == 'templates' %}active{% endif %}">
+                <span class="icon">📋</span> 模板中心
+            </a></li>
+            <li><a href="{{ url_for('optimize') }}" class="{% if request.endpoint == 'optimize' %}active{% endif %}">
+                <span class="icon">⚡</span> 文案优化
+            </a></li>
+            <li><a href="{{ url_for('history') }}" class="{% if request.endpoint == 'history' %}active{% endif %}">
+                <span class="icon">📁</span> 历史记录
+            </a></li>
+            <li><a href="{{ url_for('membership') }}" class="{% if request.endpoint == 'membership' %}active{% endif %}">
+                <span class="icon">👑</span> 会员订阅
+            </a></li>
+            {% if current_user.is_admin %}
+            <li class="nav-section">管理后台</li>
+            <li><a href="{{ url_for('admin') }}" class="{% if request.endpoint == 'admin' %}active{% endif %}">
+                <span class="icon">🎛️</span> 数据概览
+            </a></li>
+            <li><a href="{{ url_for('admin_templates') }}" class="{% if request.endpoint == 'admin_templates' %}active{% endif %}">
+                <span class="icon">📝</span> 模板管理
+            </a></li>
+            <li><a href="{{ url_for('admin_users') }}" class="{% if request.endpoint == 'admin_users' %}active{% endif %}">
+                <span class="icon">👥</span> 用户管理
+            </a></li>
+            {% endif %}
+        </ul>
+        <div class="nav-footer">
+            <a href="{{ url_for('logout') }}" class="logout-btn">
+                <span class="icon">🚪</span> 退出登录
+            </a>
+        </div>
+    </nav>
+    {% endif %}
+    
+    <main class="main-content">
+        {% with messages = get_flashed_messages() %}
+            {% if messages %}
+                {% for message in messages %}
+                <div class="flash-message">{{ message }}</div>
+                {% endfor %}
+            {% endif %}
+        {% endwith %}
+        
+        {% block content %}{% endblock %}
+    </main>
+    
+    {% block scripts %}{% endblock %}
+</body>
+</html>
